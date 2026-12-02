@@ -5,8 +5,16 @@ REMOTE = ~/minichess
 
 push:     # code + state to Quest
 	rsync -avz --exclude .venv --exclude .git --exclude __pycache__ ./ $(QUEST):$(REMOTE)/
-pull:     # results back from Quest
-	rsync -avz $(QUEST):$(REMOTE)/Training/Checkpoints/leela/ Training/Checkpoints/leela/
+CKPTS = Training/Checkpoints/leela
+FROM ?=   # first gen to pull; default: the oldest local gen_*.npz other than gen_1000 (the eval opponent). make pull FROM=9000
+
+pull:     # results back from Quest: every non-gen file, plus gen_N.npz for N >= FROM (old gens deleted locally stay deleted)
+	@from='$(strip $(FROM))'; \
+	[ -n "$$from" ] || from=$$(ls $(CKPTS) | sed -n 's/^gen_\([0-9]*\)\.npz$$/\1/p' | grep -vx 1000 | sort -n | head -1); \
+	from=$${from:-0}; echo "pulling $(CKPTS) from gen $$from"; \
+	ssh $(QUEST) 'ls $(REMOTE)/$(CKPTS)' \
+	| awk -v f=$$from '/^gen_[0-9]+\.npz$$/ { if (substr($$0, 5) + 0 < f) next } { print }' \
+	| rsync -avz --files-from=- $(QUEST):$(REMOTE)/$(CKPTS)/ $(CKPTS)/
 	rsync -avz $(QUEST):$(REMOTE)/Eval/training/leela/ Eval/training/leela/
 submit:
 	ssh $(QUEST) 'cd $(REMOTE) && sbatch Training/train.sh'

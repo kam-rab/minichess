@@ -3,3 +3,4 @@ __pycache__/
 Training/Checkpoints/
 
 
+Eval/training/leela/leela_games.csv

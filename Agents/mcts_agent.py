@@ -63,8 +63,9 @@ class MCTSAgent:
         return max(avgs)[2] if avgs else None
 
 
-    def get_move(self, state, training=False):
-        return self.mcts.calculate_move(state, self.model, training, self.CREATE_BOARD)
+    def get_move(self, state, training=False, num_simulations=None):
+        """num_simulations: search budget for this move (None = mcts.NUM_SIMULATIONS)."""
+        return self.mcts.calculate_move(state, self.model, training, self.CREATE_BOARD, num_simulations=num_simulations)
 
 
     def analyze(self, state, num_simulations, progress):  

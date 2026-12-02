@@ -38,6 +38,12 @@ in <agent>_judge_<scoring checkpoint>.csv:
     q       this checkpoint's search Q (most visited move, as the book), White's view
     v_net   this checkpoint's raw value head on the position (no search), White's view
 At the scoring checkpoint itself, q == q_ref (same search, no noise). Judgings already in the CSV are skipped too.
+
+Tactics (every tactics_every cycles): the checkpoint plays the reviewed tactic positions (Eval/tactics_eval.py) at each of
+tactics_sims (0 = raw policy, no search), one row per position and sims in <agent>_tactics.csv (cycle, sims, file, name,
+type, mate, game, test, pick, correct), and prints the solve rate per sims with the per-type rates. Rows already in the CSV
+are skipped. Only the tactics, over saved checkpoints:
+    python -m Eval.eval_suite --agent leela --greedy-every 0 --fixed-every 0 --moving-every 0 --judge-every 0 --test-every 0
 """
 
 import os
@@ -73,6 +79,8 @@ TEST_SIMS = 3000
 WORKERS = 6             # standalone runs only; the training loop passes its own Pool
 POSITIONS_DIR = Path(__file__).resolve().parent / "eval_positions"
 RESULTS_DIR = Path(__file__).resolve().parent / "training"
+TACTICS_EVERY = 50      # play the reviewed tactic positions (0 / None turns it off)
+TACTICS_SIMS = (0, 256, 800)    # search sizes; 0 = raw policy
 TEST_POSITIONS = POSITIONS_DIR / "test_positions.json"     # hand-picked positions the engine got wrong (best vs blunder)
 
 OPPONENTS = ["greedy", "fixed", "moving"]
@@ -81,6 +89,7 @@ FIELDS = ["cycle", "opponent", "opponent_checkpoint", "position", "source", "ply
           "q_model", "bucket", "expected", "result", "plies"]
 Q_BIN_NAMES = ["balanced", "better", "winning"]     # |Q| bins of the saved positions (Eval/eval_positions.py)
 JUDGE_FIELDS = ["cycle", "position", "source", "ply", "q_ref", "q", "v_net", "sims"]
+TACTICS_FIELDS = ["cycle", "sims", "file", "name", "type", "mate", "game", "test", "pick", "correct"]
 
 
 def bucket(q_model):
@@ -110,6 +119,12 @@ def default_judge_csv(agent_cls, positions_path):
     """Eval/training/<agent>/<agent>_judge_<scoring checkpoint>.csv"""
     name = agent_cls.CHECKPOINT_DIR.name
     return RESULTS_DIR / name / f"{name}_judge_{Path(load_book(positions_path)['checkpoint']).stem}.csv"
+
+
+def default_tactics_csv(agent_cls):
+    """Eval/training/<agent>/<agent>_tactics.csv"""
+    name = agent_cls.CHECKPOINT_DIR.name
+    return RESULTS_DIR / name / f"{name}_tactics.csv"
 
 
 def subset_positions(book, n):
@@ -360,12 +375,47 @@ def test_checkpoint(pool, agent_cls, cycle, positions_path=TEST_POSITIONS, sims=
         print(f"gen_{cycle:03d} test {pos.get('name', i)}: picks {picked} [{mark}]   {moves}   ({sims} sims)", flush=True)
 
 
+def tactics_checkpoint(pool, agent_cls, cycle, csv_path, sims=TACTICS_SIMS):
+    """
+    gen_{cycle} plays every reviewed tactic position (Eval/tactics_eval.py: test_positions.json + candidates_*.json) at
+    each search size in sims (0 = raw policy); one row per (sims, position) appended to csv_path. Sims already in the
+    CSV for this cycle are skipped. Prints one line per sims. Returns the rows written.
+    """
+    from Eval.tactics_eval import _label, _pick, default_books, load_tests, summarize
+
+    csv_path = Path(csv_path)
+    done = _tactics_done(csv_path)
+    sims = [s for s in sims if (cycle, s) not in done]
+    if not sims:
+        return []
+    tests = load_tests(default_books())
+    model_path = str(_ckpt(agent_cls, cycle))
+    start = time.time()
+    tasks = [((s, i), agent_cls.__module__, agent_cls.__name__, model_path, s, t["moves"])
+             for s in sims for i, t in enumerate(tests)]
+    tasks.sort(key=lambda task: -task[4])                       # biggest searches first
+    rows = []
+    for (s, i), pick in pool.imap_unordered(_pick, tasks):
+        t = tests[i]
+        ok = (pick == t["move"]) if t["test"] == "find" else (pick != t["move"])
+        rows.append({"cycle": cycle, "sims": s, "file": t["file"], "name": t["name"], "type": t["type"], "mate": t["mate"],
+                     "game": t["game"], "test": t["test"], "pick": _label(t["moves"], pick), "correct": int(ok)})
+    rows.sort(key=lambda r: (r["sims"], r["file"], r["name"]))
+    _append(csv_path, rows, TACTICS_FIELDS)
+    for s in sims:
+        label = "policy" if s == 0 else f"{s} sims"
+        print(f"gen_{cycle:03d} tactics {label:>9}: {summarize([r for r in rows if r['sims'] == s])}", flush=True)
+    print(f"gen_{cycle:03d} tactics: {len(tests)} positions   ({time.time() - start:.0f}s)", flush=True)
+    return rows
+
+
 def eval_checkpoint(pool, agent_cls, cycle, positions_path=None, csv_path=None,
                     greedy_every=GREEDY_EVERY, fixed_gen=FIXED_GEN, fixed_every=FIXED_EVERY,
                     moving_gap=MOVING_GAP, moving_every=MOVING_EVERY,
                     greedy_positions=GREEDY_POSITIONS, fixed_positions=FIXED_POSITIONS, moving_positions=MOVING_POSITIONS,
                     judge_every=JUDGE_EVERY, judge_sims=JUDGE_SIMS, judge_csv_path=None,
-                    test_every=TEST_EVERY, test_sims=TEST_SIMS):
+                    test_every=TEST_EVERY, test_sims=TEST_SIMS,
+                    tactics_every=TACTICS_EVERY, tactics_sims=TACTICS_SIMS, tactics_csv_path=None):
     """
     Play whichever matchups are due for gen_{cycle} of agent_cls (see due_matchups), append each to the CSV
     and print a one-line score for it. Matchups already in the CSV are skipped.
@@ -377,6 +427,8 @@ def eval_checkpoint(pool, agent_cls, cycle, positions_path=None, csv_path=None,
     with judge_sims (None = the book's), into judge_csv_path (default: default_judge_csv). 0 / None turns it off.
     test_every: every this many cycles, print how the checkpoint searches the test positions (test_checkpoint),
     with test_sims. 0 / None turns it off.
+    tactics_every: every this many cycles, play the reviewed tactic positions at each of tactics_sims (tactics_checkpoint)
+    into tactics_csv_path (default: default_tactics_csv). 0 / None turns it off.
     Returns {opponent name: (wins, draws, losses)} for the matchups played.
     """
     model_path = _ckpt(agent_cls, cycle)
@@ -384,6 +436,8 @@ def eval_checkpoint(pool, agent_cls, cycle, positions_path=None, csv_path=None,
     judge_due = bool(judge_every) and cycle > 0 and cycle % judge_every == 0
     if test_every and cycle > 0 and cycle % test_every == 0:
         test_checkpoint(pool, agent_cls, cycle, sims=test_sims)
+    if tactics_every and cycle > 0 and cycle % tactics_every == 0:
+        tactics_checkpoint(pool, agent_cls, cycle, tactics_csv_path or default_tactics_csv(agent_cls), tactics_sims)
     if not due and not judge_due:
         return {}
     positions_path = positions_path or default_positions(agent_cls, fixed_gen if fixed_gen is not None else FIXED_GEN)
@@ -430,6 +484,13 @@ def _judged(csv_path):
         return set()
     with open(csv_path, newline="") as f:
         return {int(r["cycle"]) for r in csv.DictReader(f)}
+
+
+def _tactics_done(csv_path):
+    if not Path(csv_path).exists():
+        return set()
+    with open(csv_path, newline="") as f:
+        return {(int(r["cycle"]), int(r["sims"])) for r in csv.DictReader(f)}
 
 
 def _append(csv_path, rows, fields=FIELDS):
@@ -501,6 +562,9 @@ if __name__ == "__main__":
     parser.add_argument("--judge-sims", type=int, default=JUDGE_SIMS, help="default: the sims the positions were scored with")
     parser.add_argument("--test-every", type=int, default=TEST_EVERY, help="print Q of the test positions' best / blunder moves; 0 turns it off")
     parser.add_argument("--test-sims", type=int, default=TEST_SIMS)
+    parser.add_argument("--tactics-every", type=int, default=TACTICS_EVERY, help="play the reviewed tactic positions; 0 turns it off")
+    parser.add_argument("--tactics-sims", type=int, nargs="+", default=list(TACTICS_SIMS), help="search sizes; 0 = raw policy")
+    parser.add_argument("--tactics-csv", default=None, help="default: Eval/training/<agent>/<agent>_tactics.csv")
     parser.add_argument("--positions", default=None, help="eval positions file (default: Eval/eval_positions/<agent>_gen_<fixed-gen>.json)")
     parser.add_argument("--csv", default=None, help="results CSV (default: Eval/training/<agent>/<agent>_suite_<scoring checkpoint>.csv)")
     parser.add_argument("--summary", action="store_true", help="print the per-bucket table from the CSV instead of playing")
@@ -516,4 +580,5 @@ if __name__ == "__main__":
             moving_gap=args.moving_gap, moving_every=args.moving_every, greedy_positions=args.greedy_positions,
             fixed_positions=args.fixed_positions, moving_positions=args.moving_positions,
             judge_every=args.judge_every, judge_sims=args.judge_sims,
-            test_every=args.test_every, test_sims=args.test_sims)
+            test_every=args.test_every, test_sims=args.test_sims,
+            tactics_every=args.tactics_every, tactics_sims=args.tactics_sims, tactics_csv_path=args.tactics_csv)

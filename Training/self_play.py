@@ -3,7 +3,7 @@ Self-play games run inside worker processes.
 
 Nothing here is tied to a specific agent: the agent class is passed in with each task. It must follow
 the MCTSAgent interface: cls(load_checkpoint=False), agent.model.load(path), and
-agent.get_move(state, training=True) -> (move, (X, pi, color, mask, q)).
+agent.get_move(state, training=True, num_simulations=n) -> (move, (X, pi, color, mask, q)).
 
 Each worker process keeps one agent per class and reloads its weights from disk whenever the
 trainer publishes a new version, so all workers play with the trainer's current network.
@@ -71,7 +71,7 @@ def play_game(args):
         if start is None and endgame_start is None and n_pieces <= START_POS_PIECES and stable:   # only save from normal games
             endgame_start = {"state": game.state_to_string(), "material": mat, "pieces": n_pieces, "ply": game.move_number}
 
-        move, (x, p, c, m, root_q) = agent.get_move(game, training=True)
+        move, (x, p, c, m, root_q) = agent.get_move(game, training=True, num_simulations=SELF_PLAY_SIMS)
         X.append(x)
         pi.append(p)
         color.append(c)
@@ -91,6 +91,7 @@ def play_game(args):
 
 
 MAX_PLIES = 160         # the 80-move rule: no game lasts longer, so moves_left targets are in (0, 1]
+SELF_PLAY_SIMS = 800    # search budget per self-play move (evals keep mcts.NUM_SIMULATIONS, so they stay comparable)
 
 # game stats thresholds
 BIG_LEAD = 4            # material lead counted as "clearly winning"

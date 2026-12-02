@@ -6,8 +6,10 @@ background thread using a copy of the game state, so the window keeps responding
 The eval bar on the left shows an MCTS agent's evaluation of the current position (picked with the Eval selector).
 It searches on its own background thread and updates as the search grows, until the position changes.
 
-The Book selector starts new games from a book opening (Eval/openings.json, or the file given with --book, e.g. an
-eval's saved openings), to see which openings the evals use.
+The Book selector picks a book file: the eval positions, test positions and screened tactic candidates in
+Eval/eval_positions/, the old opening book (Eval/openings.json), and the file given with --book, if any. The Start selector
+then starts new games from one of that book's positions. Positions with a known best move (test positions, candidates)
+show the engine's claim under the status line.
 """
 
 import copy
@@ -15,12 +17,14 @@ import queue
 import threading
 import time
 import traceback
+from pathlib import Path
 
 import pygame
 
 from Engine.pieces import BOARD_SIZE, Pawn, Queen
 from Engine.state import STATE_INIT, State
 from Eval.opening_book import BOOK_PATH, load_book
+from Eval.eval_suite import POSITIONS_DIR
 from Model.util import terminal_value
 from UI.board_view import BoardView, square_name
 from UI.notation import algebraic as _algebraic
@@ -69,7 +73,7 @@ ACCENT = (246, 222, 92)
 
 
 class App:
-    def __init__(self, start_state=STATE_INIT, white=HUMAN, black=HUMAN, book=BOOK_PATH):
+    def __init__(self, start_state=STATE_INIT, white=HUMAN, black=HUMAN, book=None):
         pygame.init()
         pygame.display.set_caption("Minichess")
         self.height = HEIGHT
@@ -82,10 +86,9 @@ class App:
 
         self.start_state = start_state
         self.custom_start = start_state   # used when no book opening is selected
-        try:
-            self.book = load_book(book)["openings"]
-        except FileNotFoundError:
-            self.book = []                # no book generated yet: the Book selector is hidden
+        self.books = discover_books(book)  # [(label, path)]; Off is selected unless a book was given with --book
+        self.book_all = self._load(self.books[0][1]) if book is not None and self.books else []
+        self.book = self.book_all          # book_all filtered by the Type selector; Start indexes into this
         self.opening = None               # index of the selected book opening, or None
         self.view = BoardView((BOARD_X, MARGIN), SQUARE)
         self.agent_factories, self.agent_errors = discover_agents()
@@ -151,6 +154,38 @@ class App:
         except Exception as e:
             self.message = f"is_terminal failed: {type(e).__name__}: {e}"
             return None
+
+    def _load(self, path):
+        try:
+            return load_book(path)["openings"]
+        except (FileNotFoundError, KeyError, ValueError) as e:
+            self.message = f"Couldn't load {Path(path).name}: {e}"
+            return []
+
+    def set_book(self, label):
+        """Book file selector: load that book (or none for Off) and go back to the normal start."""
+        self.book_all = [] if label == BOOK_OFF else self._load(dict(self.books)[label])
+        self.type_selector.options = _type_options(self.book_all)
+        self.type_selector.index = 0
+        self.set_type(self.type_selector.value)
+
+    def set_type(self, value):
+        """Type selector: show only that kind of position (e.g. reviewed "only" tactics) in Start."""
+        kind = value.split(" (")[0]
+        self.book = self.book_all if kind == TYPE_ALL else [o for o in self.book_all if _position_type(o) == kind]
+        self.opening_selector.options = _opening_options(self.book, show_type=kind == TYPE_ALL)
+        self.opening_selector.index = 0
+        self.opening = None
+        self.new_game()
+
+    def step_opening(self, step):
+        """Keyboard [ and ] (or Page Up / Down): previous / next position in the book (skips Off)."""
+        if not self.book:
+            return
+        n = len(self.book)
+        i = 0 if self.opening is None and step > 0 else (n - 1 if self.opening is None else (self.opening + step) % n)
+        self.opening_selector.index = i + 1
+        self.set_opening(self.opening_selector.value)
 
     def set_opening(self, value):
         """Book selector: start a new game from that book opening (or the normal start for BOOK_OFF)."""
@@ -430,9 +465,11 @@ class App:
                      index=MOVE_SIMS_OPTIONS.index(MOVE_SIMS_DEFAULT))
             for color in (0, 1)
         ]
-        # book openings, labeled with their number and the reference search's eval (White's view)
-        book_options = [BOOK_OFF] + [f"{i + 1}/{len(self.book)}  ({o['q']:+.2f})" for i, o in enumerate(self.book)]
-        self.opening_selector = Selector((x + 62, 0, w - 62, 34), book_options, self.set_opening)
+        # book file (Off by default), then, while a book is on, a position in it on a smaller row under it (like Sims)
+        self.book_selector = Selector((x + 62, 0, w - 62, 34), [BOOK_OFF] + [label for label, _ in self.books], self.set_book,
+                                      index=1 if self.book else 0)
+        self.type_selector = Selector((x + 62, 0, w - 62, 30), _type_options(self.book_all), self.set_type)
+        self.opening_selector = Selector((x + 62, 0, w - 62, 30), _opening_options(self.book), self.set_opening)
         self.buttons = [
             Button((x, 278, half, 36), "New game", self.new_game),
             Button((x + half + 10, 278, half, 36), "Undo", self.undo, lambda: bool(self.snapshots)),
@@ -441,6 +478,10 @@ class App:
             Button((x + half + 10, 322, half, 36), "Flip board", self.flip),
         ]
         self.button_ys = [0, 0, 44, 44]     # offsets of the two button rows below the selectors
+
+    def _is_subrow(self, selector):
+        """Smaller rows that hang under the row they belong to: each side's Sims, and the book's Type and Start."""
+        return selector in self.sims_selectors or selector is self.opening_selector or selector is self.type_selector
 
     def _shows_sims(self, color):
         """A side's Sims selector is shown while that side is an MCTS agent (one with analyze)."""
@@ -454,16 +495,19 @@ class App:
             if self._shows_sims(color):
                 rows.append(("Sims", self.sims_selectors[color]))
         rows.append(("Eval", self.eval_selector))
-        if self.book:
-            rows.append(("Book", self.opening_selector))
+        if self.books:
+            rows.append(("Book", self.book_selector))
+            if len(self.type_selector.options) > 1:
+                rows.append(("Type", self.type_selector))
+            if self.book:
+                rows.append(("Start", self.opening_selector))
         return rows
 
     def _layout(self):
         """Stack the shown selector rows, then the buttons; sets self.content_y (where the status text starts)."""
         y = ROWS_TOP
         for _, selector in self._panel_selectors():
-            sims_row = selector in self.sims_selectors
-            if sims_row:
+            if self._is_subrow(selector):
                 y -= ROW_H - 34 - SIMS_GAP_ABOVE          # pull up under its player's selector (34 px tall)
                 _place(selector, y)
                 y += SIMS_ROW_H + SIMS_GAP_BELOW
@@ -485,7 +529,31 @@ class App:
         if self.paused and self._is_agent_turn():
             return [(f"{side} to move", TEXT), ("Paused - press Space to resume", TEXT_DIM)]
         check = " - in check" if self._check_square() else ""
-        return [(f"{side} to move{check}", TEXT)]
+        return [(f"{side} to move{check}", TEXT)] + self._book_lines()
+
+    def _book_lines(self):
+        """The selected book position's name and, if it has one, its best / bad move with priors and Q (White's view)."""
+        if self.opening is None or self.opening >= len(self.book):
+            return []
+        o = self.book[self.opening]
+        lines = []
+        if o.get("name"):
+            lines.append((o["name"] + (f" ({', '.join(o['kinds'])})" if o.get("kinds") else ""), TEXT_DIM))
+        if o.get("best"):
+            def part(key):
+                bits = [f"prior {o['prior_' + key]:.2f}" if "prior_" + key in o else "",
+                        f"Q {o['q_' + key]:+.2f}" if "q_" + key in o else ""]
+                extra = ", ".join(b for b in bits if b)
+                return o[key] + (f" ({extra})" if extra else "")
+            lines.append((f"best {part('best')}  vs  {part('blunder')}", TEXT_DIM))
+        if "v_net" in o:
+            lines.append((f"value head {o['v_net']:+.2f}, deep search {o['q_deep']:+.2f}", TEXT_DIM))
+        r = o.get("review")
+        if r:
+            test = (f": find {r['answer']}" if r.get("test") == "find" else
+                    f": don't play {r['avoid']}" if r.get("test") == "avoid" else " (not a test)")
+            lines.append((f"review: {r['verdict'].replace('_', ' ')}{test}", ACCENT if r.get("test") else TEXT_DIM))
+        return lines
 
     def _check_square(self):
         try:
@@ -509,7 +577,7 @@ class App:
         self.screen.blit(self.title_font.render("Minichess", True, TEXT), (x, MARGIN - 4))
         self._layout()
         for name, selector in self._panel_selectors():
-            sims_row = selector in self.sims_selectors
+            sims_row = self._is_subrow(selector)
             font = self.small if sims_row else self.font
             label = font.render(name, True, TEXT_DIM if sims_row else TEXT)
             self.screen.blit(label, label.get_rect(midleft=(x + (14 if sims_row else 0), selector.rect.centery)))
@@ -621,6 +689,10 @@ class App:
                 self.toggle_pause()
             elif event.key == pygame.K_ESCAPE:
                 self._clear_selection()
+            elif event.key in (pygame.K_RIGHTBRACKET, pygame.K_PAGEDOWN):
+                self.step_opening(1)
+            elif event.key in (pygame.K_LEFTBRACKET, pygame.K_PAGEUP):
+                self.step_opening(-1)
 
     def run(self):
         while self.running:
@@ -662,3 +734,67 @@ def _wrap(text, font, width):
         else:
             line = candidate
     return lines + [line] if line else lines
+
+
+def _opening_options(book, show_type=True):
+    """Start selector options: Off, then each position's number, with its reference eval (White's view) if it has one,
+    or its type (review verdict / value) if it has one and the book isn't already filtered to one type."""
+    def tag(o):
+        if isinstance(o.get("q"), (int, float)):
+            return f"  ({o['q']:+.2f})"
+        t = _position_type(o)
+        return f"  {t}" if t and show_type else ""
+    return [BOOK_OFF] + [f"{i + 1}/{len(book)}{tag(o)}" for i, o in enumerate(book)]
+
+
+REVIEW_TAGS = {"only_move": "only", "avoid_blunder": "avoid", "deep": "deep", "missed_win": "missed", "unclear": "?", "drop": "drop"}
+TYPE_ALL = "All"
+TYPE_ORDER = list(REVIEW_TAGS.values()) + ["value", "tactic"]
+
+
+def _position_type(o):
+    """Short type of a book position: its review verdict tag, else "value" / "tactic" from its kinds, else None."""
+    if o.get("review"):
+        return REVIEW_TAGS.get(o["review"]["verdict"], o["review"]["verdict"])
+    kinds = o.get("kinds") or []
+    return "value" if "value" in kinds else ("tactic" if "tactic" in kinds else None)
+
+
+def _type_options(book):
+    """Type selector options with counts, e.g. ["All (246)", "only (46)", ...]; just ["All (n)"] if the book has no types."""
+    counts = {}
+    for o in book:
+        t = _position_type(o)
+        if t:
+            counts[t] = counts.get(t, 0) + 1
+    order = sorted(counts, key=lambda t: TYPE_ORDER.index(t) if t in TYPE_ORDER else len(TYPE_ORDER))
+    return [f"{TYPE_ALL} ({len(book)})"] + [f"{t} ({counts[t]})" for t in order]
+
+
+def discover_books(extra=None):
+    """[(label, path)] of the book files the UI offers: extra (--book) first if given, then the eval positions,
+    test positions and tactic candidates in Eval/eval_positions/, then the old opening book (Eval/openings.json)."""
+    def label(path):
+        stem = path.stem
+        if path == Path(BOOK_PATH):
+            return "old openings"
+        for prefix, short in (("candidates_", "tac "), ("test_positions", "tests"), ("leela_gen_", "eval ")):
+            if stem.startswith(prefix):
+                return short + stem[len(prefix):]
+        return stem
+    order = {"leela_gen_": 0, "test_positions": 1, "candidates_": 2}
+    files = sorted(Path(POSITIONS_DIR).glob("*.json"),
+                   key=lambda p: (min([v for k, v in order.items() if p.stem.startswith(k)] or [3]), p.stem))
+    if Path(BOOK_PATH).exists():
+        files.append(Path(BOOK_PATH))
+    if extra is not None:
+        extra = Path(extra).resolve()
+        files = [extra] + [f for f in files if f.resolve() != extra]
+    books, seen = [], set()
+    for f in files:
+        name = label(f)
+        while name in seen:                 # two files with the same short label
+            name += "'"
+        seen.add(name)
+        books.append((name, f))
+    return books

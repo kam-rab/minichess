@@ -11,7 +11,7 @@ from Agents.greedy_material import Agent as Greedy
 
 # training hyperparams
 NUM_GAMES_BEFORE_TRAINING = 100
-TRAINING_STEPS_PER_CYCLE = 200
+TRAINING_STEPS_PER_CYCLE = 75
 NUM_CYCLES = 1001
 
 LR_SCHEDULE = [(0, 1e-3), (2475, 3e-4), (4000, 1e-4)]

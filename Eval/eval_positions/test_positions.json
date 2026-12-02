@@ -282,6 +282,87 @@
     ]
    ],
    "note": "Bxb2 wins, axb2 draws. Leela (gen ~4950) plays axb2 at 3k sims. At 20k sims: Bxb2 q=-0.86, axb2 q=-0.67 (White view); after axb2 is played, eval jumps to about 0 (drawn)."
+  },
+  {
+   "name": "c3_quiet_e3",
+   "source": "human_game",
+   "ply": 5,
+   "moves": [
+    [
+     [
+      3,
+      0
+     ],
+     [
+      2,
+      0
+     ]
+    ],
+    [
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      2
+     ]
+    ],
+    [
+     [
+      4,
+      1
+     ],
+     [
+      2,
+      2
+     ]
+    ],
+    [
+     [
+      1,
+      1
+     ],
+     [
+      2,
+      2
+     ]
+    ],
+    [
+     [
+      3,
+      1
+     ],
+     [
+      2,
+      2
+     ]
+    ]
+   ],
+   "state": "5!bbb(0, 2)bk(0, 4)bn(0, 1)bp(1, 0)(1, 3)(1, 4)bq(0, 3)br(0, 0)wb(4, 2)wk(4, 4)wnwp(2, 0)(2, 2)(3, 2)(3, 3)(3, 4)wq(4, 3)wr(4, 0)!1bbb(0, 2)bk(0, 4)bn(0, 1)bp(1, 0)(1, 3)(1, 4)bq(0, 3)br(0, 0)wb(4, 2)wk(4, 4)wnwp(2, 0)(2, 2)(3, 2)(3, 3)(3, 4)wq(4, 3)wr(4, 0)",
+   "best": "e3",
+   "best_move": [
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     4
+    ]
+   ],
+   "blunder": "dxc3",
+   "blunder_move": [
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "note": "1. a3 c3 2. Nxc3 bxc3 3. bxc3, Black to move. e3 is much better than the recapture dxc3. avg16_8000: prior e3 0.026 vs dxc3 0.754; picks dxc3 at 256 / 800 / 3000 sims, e3 at 10000. At 3000 sims: e3 q -0.45 (n 907), dxc3 q -0.14 (n 1849) (White view)."
   }
  ]
 }
