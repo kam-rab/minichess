@@ -12,6 +12,8 @@ Run from the repo root:
     python -m Eval.plot_results --agent leela --suite        # eval suite (Eval/eval_suite.py): score by opponent and Q bucket
     python -m Eval.plot_results --agent leela --suite --buckets 3 --smooth 2 --since 500
     python -m Eval.plot_results --agent leela --judge        # each checkpoint's own Q of the eval positions
+    python -m Eval.plot_results --agent leela --tactics      # tactics solve rate over training (Eval/tactics_eval.py)
+    python -m Eval.plot_results --agent leela --tactics --since 8000 --smooth 2
     python -m Eval.plot_results --agent l2 --watch           # redraw every 30 s while training runs
     python -m Eval.plot_results --agent l2 --loss --watch --interval 10
     python -m Eval.plot_results --csv path/to/file.csv --title "Some title"   # any CSV (add --loss for a loss CSV)
@@ -666,7 +668,112 @@ def judge_csv(agent):
     return found[-1]
 
 
-FIGSIZES = {draw_games: (14, 8), draw_material: (20, 11), draw_suite: (17, 11), draw_judge: (17, 10)}     # anything else: (9, 7)
+# ---------------------------------------------------------------- tactics
+
+TACTICS_DIR = Path(__file__).resolve().parent / "tactics"       # standalone runs (Eval/tactics_eval.py): greedy, averages
+TACTICS_TYPES = [("only", "only move (find it)"), ("deep", "deep (find it)"), ("missed", "missed win (find it)"),
+                 ("avoid", "avoid the blunder")]
+TACTICS_COLORS = {0: "#9e9e9e", 256: "#42a5f5", 800: "#1565c0", 3000: "#0d1b6e"}
+
+
+def _sims_label(s):
+    return "policy (no search)" if s == 0 else f"{s} sims"
+
+
+def _rate_se(rows):
+    x = np.array([int(r["correct"]) for r in rows])
+    if not len(x):
+        return np.nan, np.nan
+    return x.mean(), (x.std() / np.sqrt(len(x)) if len(x) > 1 else np.nan)
+
+
+def _tactics_reference(name):
+    """Rows of a standalone tactics run (Eval/tactics/<name>.csv), or [] if it doesn't exist."""
+    path = TACTICS_DIR / f"{name}.csv"
+    if not path.exists():
+        return []
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def draw_tactics(fig, csv_path, title, smooth=1, since=None, last=None):
+    """
+    Clear fig and draw the tactics eval over training (Eval/eval_suite.py tactics_checkpoint, Eval/tactics_eval.py):
+        top:    solve rate per checkpoint, one line per search size (policy = the network's top prior, no search), with
+                a +-1 standard error band; greedy's rate as a dashed line and the averaged checkpoints as hollow markers
+                at their gen, if Eval/tactics/greedy.csv and Eval/tactics/avgs.csv exist
+        bottom: the same per position type (only move, deep, missed win, avoid the blunder)
+    smooth: pool each eval with the smooth - 1 evals before it. since / last: only evals from cycle `since` on, or the
+    newest `last` cycles.
+    """
+    with open(csv_path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        r["cycle"], r["sims"] = int(r["cycle"]), int(r["sims"])
+    cycles = sorted({r["cycle"] for r in rows})
+    if since is not None:
+        cycles = [c for c in cycles if c >= since]
+    if last is not None:
+        cycles = [c for c in cycles if c > cycles[-1] - last] if cycles else []
+    if not cycles:
+        raise ValueError("no tactics evals in range")
+    lo, hi = cycles[0], cycles[-1]
+    sims_list = sorted({r["sims"] for r in rows})
+    greedy = [r for r in _tactics_reference("greedy") if r["model"] == "greedy"]
+    avgs = []
+    for r in _tactics_reference("avgs"):
+        name = r["model"]
+        if name.startswith("avg") and "_" in name and name.split("_")[-1].isdigit():
+            r["cycle"], r["sims"] = int(name.split("_")[-1]), int(r["sims"])
+            if lo <= r["cycle"] <= hi:
+                avgs.append(r)
+
+    fig.clear()
+    grid = fig.add_gridspec(2, len(TACTICS_TYPES), height_ratios=[1.3, 1])
+    panels = [(fig.add_subplot(grid[0, :]), None, "All tactic positions")]
+    panels += [(fig.add_subplot(grid[1, i]), t, label) for i, (t, label) in enumerate(TACTICS_TYPES)]
+    for ax, kind, label in panels:
+        keep = (lambda r: True) if kind is None else (lambda r, kind=kind: r["type"] == kind)
+        n_pos = None
+        for s in sims_list:
+            sub = [r for r in rows if r["sims"] == s and keep(r)]
+            if not sub:
+                continue
+            pooled = _pooled(sub, cycles, smooth)
+            stats = np.array([_rate_se(g) for g in pooled])
+            n_pos = len({(r["file"], r["name"]) for r in sub if r["cycle"] == hi}) or n_pos
+            color = TACTICS_COLORS.get(s)
+            line, = ax.plot(cycles, stats[:, 0], marker="o", ms=3 if kind is None else 2, lw=1.6 if kind is None else 1.2,
+                            color=color, label=f"{_sims_label(s)} (mean {np.nanmean(stats[:, 0]):.2f})")
+            ax.fill_between(cycles, stats[:, 0] - stats[:, 1], stats[:, 0] + stats[:, 1], color=line.get_color(), alpha=0.15)
+            pts = [r for r in avgs if r["sims"] == s and keep(r)]
+            if pts:
+                gens = sorted({r["cycle"] for r in pts})
+                rates = [_rate_se([r for r in pts if r["cycle"] == g])[0] for g in gens]
+                ax.plot(gens, rates, linestyle="none", marker="D", ms=6 if kind is None else 4, mfc="none",
+                        mec=line.get_color(), mew=1.4, label=f"avg16 checkpoints, {_sims_label(s)}" if kind is None else None)
+        g = [r for r in greedy if keep(r)]
+        if g:
+            rate = _rate_se(g)[0]
+            ax.axhline(rate, color="#e65100", linestyle="--", lw=1.3, label=f"greedy ({rate:.2f})")
+        ax.set_ylim(-0.03, 1.03)
+        ax.grid(alpha=0.3)
+        ax.set_xlabel("Training cycle")
+        ax.set_title(label + (f" ({n_pos} positions)" if n_pos else ""), fontsize=12 if kind is None else 10)
+        if kind is None:
+            ax.set_ylabel("Solve rate")
+            _legend_off_right(ax, fontsize=9, ncol=2)
+        else:
+            ax.legend(fontsize=7, loc="lower left")
+    window = f", newest {last} cycles" if last is not None else f", cycle {since} on" if since is not None else ""
+    pooled_note = f", each point pools {smooth} evals" if smooth > 1 else ""
+    fig.suptitle(f"{title}\n({len(cycles)} evals{window}{pooled_note}; find tests need the answer, avoid tests anything "
+                 f"but the blunder)")
+    _tight_layout_wrapped(fig)
+
+
+FIGSIZES = {draw_games: (14, 8), draw_material: (20, 11), draw_suite: (17, 11), draw_judge: (17, 10),
+            draw_tactics: (17, 10)}     # anything else: (9, 7)
 
 
 def _figsize(draw_fn):
@@ -717,10 +824,11 @@ if __name__ == "__main__":
     parser.add_argument("--material", action="store_true", help="plot material vs ply from the game log")
     parser.add_argument("--suite", action="store_true", help="plot the eval suite results (Eval/eval_suite.py)")
     parser.add_argument("--judge", action="store_true", help="plot how each checkpoint judges the eval positions (Eval/eval_suite.py)")
+    parser.add_argument("--tactics", action="store_true", help="plot the tactics eval over training (Eval/eval_suite.py)")
     parser.add_argument("--buckets", type=int, choices=[3, 5], default=5, help="--suite: Q buckets in the middle row")
-    parser.add_argument("--smooth", type=int, default=1, help="--suite: pool each eval with the N - 1 before it")
-    parser.add_argument("--since", type=int, default=None, help="--material / --suite: only from this cycle on")
-    parser.add_argument("--last", type=int, default=None, help="--material / --suite: only the newest N cycles")
+    parser.add_argument("--smooth", type=int, default=1, help="--suite / --tactics: pool each eval with the N - 1 before it")
+    parser.add_argument("--since", type=int, default=None, help="--material / --suite / --judge / --tactics: only from this cycle on")
+    parser.add_argument("--last", type=int, default=None, help="--material / --suite / --judge / --tactics: only the newest N cycles")
     parser.add_argument("--csv", default=None, help="CSV to plot (overrides --agent)")
     parser.add_argument("--title", default=None, help="plot title (overrides the --agent default)")
     parser.add_argument("--watch", action="store_true", help="redraw as new rows are added")
@@ -731,8 +839,8 @@ if __name__ == "__main__":
         available = sorted(p.name for p in RESULTS_DIR.iterdir() if p.is_dir()) if RESULTS_DIR.exists() else []
         parser.error(f"pass --agent (available: {', '.join(available) or 'none yet'}) or --csv")
 
-    if (args.since is not None or args.last is not None) and not (args.material or args.suite or args.judge):
-        parser.error("--since / --last only apply to --material, --suite and --judge")
+    if (args.since is not None or args.last is not None) and not (args.material or args.suite or args.judge or args.tactics):
+        parser.error("--since / --last only apply to --material, --suite, --judge and --tactics")
     if args.since is not None and args.last is not None:
         parser.error("pass --since or --last, not both")
     draw_fn = draw_material if args.material else draw_games if args.games else draw_loss if args.loss else draw
@@ -749,6 +857,10 @@ if __name__ == "__main__":
         draw_fn = functools.partial(draw_judge, since=args.since, last=args.last)
         if args.agent:
             agent_csv, agent_title = judge_csv(args.agent), f"{args.agent}: its own view of the eval positions"
+    if args.tactics:
+        draw_fn = functools.partial(draw_tactics, smooth=args.smooth, since=args.since, last=args.last)
+        if args.agent:
+            agent_csv, agent_title = RESULTS_DIR / args.agent / f"{args.agent}_tactics.csv", f"{args.agent} tactics"
     csv_path = Path(args.csv) if args.csv else agent_csv
     title = args.title or agent_title or csv_path.stem
     # same name as the CSV; the material plot gets its own suffix so it doesn't overwrite <agent>_games.png
@@ -760,6 +872,8 @@ if __name__ == "__main__":
         out_path = csv_path.with_name(csv_path.stem + f"{options}{window}.png")
     if args.judge:
         out_path = csv_path.with_name(csv_path.stem + f"{window}.png")
+    if args.tactics:
+        out_path = csv_path.with_name(csv_path.stem + (f"_smooth{args.smooth}" if args.smooth > 1 else "") + f"{window}.png")
     try:
         if args.watch:
             watch(csv_path, title, out_path, args.interval, draw_fn)

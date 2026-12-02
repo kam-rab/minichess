@@ -7,6 +7,7 @@ Row 0 is rank 5 and col 0 is file a.
 import pygame
 
 from Engine.pieces import BOARD_SIZE, Bishop, King, Knight, Pawn, Queen, Rook
+from UI.notation import square_name   # lives in notation, which has no pygame (the evals import it)
 
 LIGHT = (238, 221, 190)
 DARK = (176, 134, 98)
@@ -28,8 +29,6 @@ LETTERS = {King: "K", Queen: "Q", Rook: "R", Bishop: "B", Knight: "N", Pawn: "P"
 GLYPH_FONTS = ["applesymbols", "dejavusans", "segoeuisymbol", "notosanssymbols2", "freeserif"]
 
 
-def square_name(sq):
-    return f"{FILES[sq[1]]}{BOARD_SIZE - sq[0]}"
 
 
 def _font_has_glyph(font, char):

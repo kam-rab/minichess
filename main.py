@@ -28,7 +28,7 @@ To watch conversion scatters in real time, run:
 python -m Eval.plot_results --agent AGENT_NAME --material --watch --last 100 
 
 To see performance on tactics, run:
-python -m Eval.tactics_eval --models [avg16_8000 avg16_9250 gen_10000 greedy] --sims 0 256 800 3000
+python -m Eval.plot_results  --agent AGENT_NAME --tactics --watch --since 8000
 
 To get eval round_robin results, run:
 python -m Eval.round_robin --name avgs --models avg16_6500 avg16_7000 avg16_7500 avg16_8000

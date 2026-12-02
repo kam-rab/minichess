@@ -1,9 +1,15 @@
 """Move notation shared by the move list and the eval's engine lines."""
 
-from Engine.pieces import Bishop, King, Knight, Pawn, Queen, Rook
-from UI.board_view import square_name
+from Engine.pieces import BOARD_SIZE, Bishop, King, Knight, Pawn, Queen, Rook
+# no pygame here (or in anything imported here): the evals use this on Quest, which has no pygame
 
 LETTERS = {King: "K", Queen: "Q", Rook: "R", Bishop: "B", Knight: "N", Pawn: ""}
+FILES = "abcde"
+
+
+def square_name(sq):
+    """(row, col) -> "e4"-style name; row 0 is the top rank."""
+    return f"{FILES[sq[1]]}{BOARD_SIZE - sq[0]}"
 
 
 def algebraic(board, move, legal):
