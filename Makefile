@@ -15,7 +15,7 @@ pull:     # results back from Quest: every non-gen file, plus gen_N.npz for N >=
 	ssh $(QUEST) 'ls $(REMOTE)/$(CKPTS)' \
 	| awk -v f=$$from '/^gen_[0-9]+\.npz$$/ { if (substr($$0, 5) + 0 < f) next } { print }' \
 	| rsync -avz --files-from=- $(QUEST):$(REMOTE)/$(CKPTS)/ $(CKPTS)/
-	rsync -avz $(QUEST):$(REMOTE)/Eval/training/leela/ Eval/training/leela/
+	rsync -avz --exclude '*.png' $(QUEST):$(REMOTE)/Eval/training/leela/ Eval/training/leela/   # plots are made locally (plots/)
 submit:
 	ssh $(QUEST) 'cd $(REMOTE) && sbatch Training/train.sh'
 status:

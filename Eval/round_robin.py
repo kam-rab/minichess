@@ -16,12 +16,15 @@ Models (--models), each one of:
 
 Results: one row per game in Eval/tournaments/<name>.csv. After playing, prints the crosstable (row's score against
 column) and ratings: a Bradley-Terry fit on all games between the listed models (draws as half a point), in Elo,
-with the first listed model at 0, +- one standard error relative to it.
+with the first listed model at 0, +- one standard error relative to it. The table uses short names: avg16_10500 -> a10500,
+avgK_N -> aK_N, gen_8000 -> g8000. With --plot it also saves Eval/tournaments/plots/<name>.png: Elo against gen (+- 1 SE)
+and the crosstable as a heatmap (score and games per pair; unplayed pairs blank).
 
 Usage (from the repo root):
     python -m Eval.round_robin --models avg16_6500 avg16_7000 avg16_7500 avg16_8000
     python -m Eval.round_robin --name avgs --models avg16_6500 avg16_8000 gen_8000 greedy --positions 50
     python -m Eval.round_robin --name avgs --models avg16_6500 avg16_8000 gen_8000 greedy --report   # no new games
+    python -m Eval.round_robin --name avgs --models avg16_6500 avg16_8000 gen_8000 greedy --report --plot
 """
 
 import os
@@ -31,6 +34,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 import argparse
 import csv
 import importlib
+import re
 import time
 from collections import defaultdict
 from itertools import combinations
@@ -129,22 +133,110 @@ def ratings(points, n):
     return r * ELO, np.concatenate([[0.0], se * ELO])
 
 
+LABEL_RE = re.compile(r"(?:(?P<agent>\w+):)?(?:avg(?P<k>\d+)|(?P<gen>gen))_(?P<n>\d+)")
+
+
+def short(label):
+    """Short name for tables: avg16_10500 -> a10500, avg8_9000 -> a8_9000, gen_8000 -> g8000, l2:gen_500 -> l2:g500."""
+    m = LABEL_RE.fullmatch(label)
+    if not m:
+        return label
+    name = f"g{m['n']}" if m["gen"] else (f"a{m['n']}" if m["k"] == "16" else f"a{m['k']}_{m['n']}")
+    return f"{m['agent']}:{name}" if m["agent"] else name
+
+
+def gen_of(label):
+    """The training gen a model comes from (an average's last gen), or None (greedy, random, a path, release)."""
+    m = LABEL_RE.fullmatch(label)
+    return int(m["n"]) if m else None
+
+
 def report(games, labels):
+    """Print the crosstable and ratings; returns (points, n, elo, se), elo / se None if some model has no games."""
     points, n = tally(games, labels)
-    width = max(10, max(map(len, labels)) + 2)
+    names = [short(l) for l in labels]
+    width = max(7, max(map(len, names)) + 2)
     print("\nscore of row against column (games per pair: %s)" % ", ".join(sorted({str(int(x)) for x in n[n > 0]})))
-    print(" " * width + "".join(f"{l[:width - 2]:>{width}}" for l in labels) + f"{'total':>{width}}")
-    for i, l in enumerate(labels):
-        cells = ["-" if i == j or n[i, j] == 0 else f"{points[i, j] / n[i, j]:.3f}" for j in range(len(labels))]
+    print(" " * width + "".join(f"{l:>{width}}" for l in names) + f"{'total':>{width}}")
+    for i, l in enumerate(names):
+        cells = ["-" if i == j or n[i, j] == 0 else f"{points[i, j] / n[i, j]:.2f}" for j in range(len(labels))]
         total = points[i].sum() / n[i].sum() if n[i].sum() else float("nan")
-        print(f"{l:<{width}}" + "".join(f"{c:>{width}}" for c in cells) + f"{total:>{width}.3f}")
+        print(f"{l:<{width}}" + "".join(f"{c:>{width}}" for c in cells) + f"{total:>{width}.2f}")
     if (n.sum(axis=1) == 0).any():
         print("(some models have no games yet; ratings skipped)")
-        return
+        return points, n, None, None
     elo, se = ratings(points, n)
-    print(f"\nratings (Elo, {labels[0]} = 0, +- 1 SE relative to it)")
+    print(f"\nratings (Elo, {names[0]} = 0, +- 1 SE relative to it)")
     for i in np.argsort(-elo):
-        print(f"  {labels[i]:<{width}} {elo[i]:+7.0f}  +- {se[i]:.0f}")
+        print(f"  {names[i]:<{width}} {elo[i]:+7.0f}  +- {se[i]:.0f}   ({int(n[i].sum())} games)")
+    return points, n, elo, se
+
+
+def plot(name, labels, points, n, elo, se):
+    """Save Eval/tournaments/plots/<name>.png: Elo against gen (+- 1 SE) and the crosstable as a heatmap."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    names = [short(l) for l in labels]
+    k = len(labels)
+    fig, (ax_elo, ax_map) = plt.subplots(1, 2, figsize=(8 + 0.9 * k, 4.5 + 0.35 * k),
+                                         gridspec_kw={"width_ratios": [1, 1.15]})
+    # Elo against gen; models without a gen in a column to the right
+    if elo is not None:
+        gens = [gen_of(l) for l in labels]
+        with_gen = [i for i in range(k) if gens[i] is not None]
+        kinds = {"avg": ("D", "#1565c0", "averaged"), "gen": ("o", "#9e9e9e", "single checkpoint")}
+        for kind, (marker, color, legend) in kinds.items():
+            idx = [i for i in with_gen if (labels[i].split(":")[-1].startswith("avg")) == (kind == "avg")]
+            if idx:
+                idx.sort(key=lambda i: gens[i])
+                ax_elo.errorbar([gens[i] for i in idx], [elo[i] for i in idx], yerr=[se[i] for i in idx], fmt=marker + "-",
+                                color=color, capsize=3, lw=1, ms=6, label=legend)
+                for i in idx:
+                    ax_elo.annotate(names[i], (gens[i], elo[i]), textcoords="offset points", xytext=(5, 6), fontsize=8)
+        others = [i for i in range(k) if gens[i] is None]
+        if others:
+            x0 = max([gens[i] for i in with_gen], default=0)
+            span = (x0 - min([gens[i] for i in with_gen], default=0)) or 1000
+            for j, i in enumerate(others):
+                x = x0 + span * (0.12 + 0.08 * j)
+                ax_elo.errorbar([x], [elo[i]], yerr=[se[i]], fmt="s", color="#e65100", capsize=3, ms=6)
+                ax_elo.annotate(names[i], (x, elo[i]), textcoords="offset points", xytext=(5, 6), fontsize=8)
+        ax_elo.axhline(0, color="black", lw=0.6, alpha=0.4)
+        ax_elo.set_xlabel("Training gen (an average: its last gen)")
+        ax_elo.set_ylabel(f"Elo (vs {names[0]})")
+        ax_elo.set_title("Ratings (Bradley-Terry, +- 1 SE)")
+        ax_elo.grid(alpha=0.3)
+        ax_elo.legend(fontsize=8, loc="best")
+    else:
+        ax_elo.text(0.5, 0.5, "some models have no games yet:\nratings skipped", ha="center", va="center")
+        ax_elo.set_axis_off()
+    # crosstable heatmap, models ordered by gen (then as listed)
+    order = sorted(range(k), key=lambda i: (gen_of(labels[i]) is None, gen_of(labels[i]) or 0, i))
+    score = np.full((k, k), np.nan)
+    for a, i in enumerate(order):
+        for b, j in enumerate(order):
+            if i != j and n[i, j]:
+                score[a, b] = points[i, j] / n[i, j]
+    cmap = matplotlib.colormaps["RdYlGn"].copy()
+    cmap.set_bad("#f0f0f0")
+    ax_map.imshow(np.ma.masked_invalid(score), cmap=cmap, vmin=0.25, vmax=0.75)
+    for a, i in enumerate(order):
+        for b, j in enumerate(order):
+            if i != j and n[i, j]:
+                ax_map.text(b, a, f"{score[a, b]:.2f}\n{int(n[i, j])}", ha="center", va="center", fontsize=7)
+    ax_map.set_xticks(range(k))
+    ax_map.set_yticks(range(k))
+    ax_map.set_xticklabels([names[i] for i in order], rotation=45, ha="right", fontsize=8)
+    ax_map.set_yticklabels([names[i] for i in order], fontsize=8)
+    ax_map.set_title("Score of row against column (games below; blank = not played)")
+    fig.suptitle(f"Round robin: {name}  ({int(n.sum() / 2)} games)")
+    fig.tight_layout()
+    out = RESULTS_DIR / "plots" / f"{name}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+    print(f"\nsaved {out}")
 
 
 def main():
@@ -156,6 +248,7 @@ def main():
     parser.add_argument("--book", default=None, help="positions file (default: the agent's eval positions)")
     parser.add_argument("--workers", type=int, default=WORKERS)
     parser.add_argument("--report", action="store_true", help="only print the table from the CSV, play nothing")
+    parser.add_argument("--plot", action="store_true", help="also save Eval/tournaments/plots/<name>.png (Elo vs gen, heatmap)")
     args = parser.parse_args()
 
     models = [resolve(s, args.agent) for s in args.models]
@@ -180,7 +273,9 @@ def main():
                 games += rows
                 s = np.mean([(r["result"] + 1) / 2 for r in rows])
                 print(f"  {a[0]} vs {b[0]}: {s:.3f}   ({time.time() - start:.0f}s)", flush=True)
-    report(games, labels)
+    points, n, elo, se = report(games, labels)
+    if args.plot:
+        plot(args.name, labels, points, n, elo, se)
 
 
 if __name__ == "__main__":

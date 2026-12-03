@@ -19,7 +19,8 @@ Run from the repo root:
     python -m Eval.plot_results --csv path/to/file.csv --title "Some title"   # any CSV (add --loss for a loss CSV)
 
 In --watch mode, close the plot window (or press Ctrl-C) to stop. The PNG is re-saved on every update.
-The PNG is saved next to the CSV with the same name (--material saves <agent>_games_material.png).
+The PNG is saved in a plots/ folder next to the CSV, with the CSV's name (e.g. Eval/training/leela/plots/leela_loss.png;
+--material saves <agent>_games_material.png).
 """
 
 import argparse
@@ -874,6 +875,8 @@ if __name__ == "__main__":
         out_path = csv_path.with_name(csv_path.stem + f"{window}.png")
     if args.tactics:
         out_path = csv_path.with_name(csv_path.stem + (f"_smooth{args.smooth}" if args.smooth > 1 else "") + f"{window}.png")
+    out_path = out_path.parent / "plots" / out_path.name      # images in their own folder; the CSVs stay where they are
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         if args.watch:
             watch(csv_path, title, out_path, args.interval, draw_fn)
