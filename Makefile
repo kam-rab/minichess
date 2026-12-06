@@ -1,7 +1,7 @@
 QUEST = quest
 REMOTE = ~/minichess
 
-.PHONY: push pull submit status log
+.PHONY: push pull submit status log cancel
 
 push:     # code + state to Quest
 	rsync -avz --exclude .venv --exclude .git --exclude __pycache__ ./ $(QUEST):$(REMOTE)/
@@ -20,5 +20,8 @@ submit:
 	ssh $(QUEST) 'cd $(REMOTE) && sbatch Training/train.sh'
 status:
 	ssh $(QUEST) 'squeue --me'
+JOB ?=    # job id to cancel; default: all of your jobs. make cancel JOB=123456
+cancel:
+	ssh $(QUEST) 'scancel $(if $(strip $(JOB)),$(strip $(JOB)),-u $$USER) && squeue --me'
 log:
 	ssh $(QUEST) 'tail -f $$(ls -t $(REMOTE)/logs/*.out | head -1)'

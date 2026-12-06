@@ -140,7 +140,7 @@ def short(label):
     """Short name for tables: avg16_10500 -> a10500, avg8_9000 -> a8_9000, gen_8000 -> g8000, l2:gen_500 -> l2:g500."""
     m = LABEL_RE.fullmatch(label)
     if not m:
-        return label
+        return label[:-len(":release")] if label.endswith(":release") else label    # l2:release -> l2
     name = f"g{m['n']}" if m["gen"] else (f"a{m['n']}" if m["k"] == "16" else f"a{m['k']}_{m['n']}")
     return f"{m['agent']}:{name}" if m["agent"] else name
 
@@ -149,6 +149,15 @@ def gen_of(label):
     """The training gen a model comes from (an average's last gen), or None (greedy, random, a path, release)."""
     m = LABEL_RE.fullmatch(label)
     return int(m["n"]) if m else None
+
+
+def long_name(label, agent):
+    """Name for mixed-agent plots: gen_8000 -> leela_8000, avg16_8000 -> leela_8000_avg (avg8 -> _avg8), l2:release -> l2."""
+    m = LABEL_RE.fullmatch(label)
+    if not m:
+        return short(label)
+    name = f"{m['agent'] or agent}_{m['n']}"
+    return name if m["gen"] else name + ("_avg" if m["k"] == "16" else f"_avg{m['k']}")
 
 
 def report(games, labels):
@@ -172,8 +181,9 @@ def report(games, labels):
     return points, n, elo, se
 
 
-def plot(name, labels, points, n, elo, se):
-    """Save Eval/tournaments/plots/<name>.png: Elo against gen (+- 1 SE) and the crosstable as a heatmap."""
+def plot(name, labels, points, n, elo, se, agent="leela"):
+    """Save Eval/tournaments/plots/<name>.png: the ratings (+- 1 SE) and the crosstable as a heatmap.
+    Ratings are Elo against gen when every model has one (a single training run), else a bar per model sorted by Elo."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -181,9 +191,39 @@ def plot(name, labels, points, n, elo, se):
     k = len(labels)
     fig, (ax_elo, ax_map) = plt.subplots(1, 2, figsize=(8 + 0.9 * k, 4.5 + 0.35 * k),
                                          gridspec_kw={"width_ratios": [1, 1.15]})
+    gens = [gen_of(l) for l in labels]
+    bars = elo is not None and any(g is None or ":" in l for g, l in zip(gens, labels))   # mixed agents / baselines
+    if bars:
+        names = [long_name(l, agent) for l in labels]           # say which agent each gen belongs to
+        # one bar per model, weakest to strongest, coloured by kind
+        kinds = {"baseline": ("#9e9e9e", "baseline (no network)"), "other": ("#f47230", "other agents"),
+                 "gen": ("#00b894", "leela checkpoint"), "avg": ("#257de0", "leela averaged")}
+        def kind(i):
+            if labels[i] in NO_WEIGHTS:
+                return "baseline"
+            if ":" in labels[i] or gens[i] is None:
+                return "other"
+            return "avg" if labels[i].startswith("avg") else "gen"
+        order = sorted(range(k), key=lambda i: elo[i])
+        x = np.arange(k)
+        ax_elo.bar(x, [elo[i] for i in order], width=0.7, color=[kinds[kind(i)][0] for i in order],
+                   yerr=[se[i] for i in order], capsize=3, error_kw={"lw": 1, "ecolor": "#444444"})
+        for xi, i in zip(x, order):
+            tip = elo[i] + se[i] if elo[i] >= 0 else elo[i] - se[i]      # label past the error bar
+            ax_elo.annotate(f"{elo[i]:+.0f}", (xi, tip), textcoords="offset points", fontsize=7, ha="center",
+                            xytext=(0, 3 if elo[i] >= 0 else -10))
+        ax_elo.set_xticks(x)
+        ax_elo.set_xticklabels([names[i] for i in order], rotation=45, ha="right", fontsize=8)
+        for kd in kinds:
+            if any(kind(i) == kd for i in range(k)):
+                ax_elo.bar([0], [0], color=kinds[kd][0], label=kinds[kd][1])     # legend entry only
+        ax_elo.axhline(0, color="black", lw=0.6, alpha=0.4)
+        ax_elo.set_ylabel(f"Elo (vs {names[0]})")
+        ax_elo.set_title("Ratings (Bradley-Terry, +- 1 SE)")
+        ax_elo.grid(axis="y", alpha=0.3)
+        ax_elo.legend(fontsize=8, loc="upper left")
     # Elo against gen; models without a gen in a column to the right
-    if elo is not None:
-        gens = [gen_of(l) for l in labels]
+    elif elo is not None:
         with_gen = [i for i in range(k) if gens[i] is not None]
         kinds = {"avg": ("D", "#1565c0", "averaged"), "gen": ("o", "#9e9e9e", "single checkpoint")}
         for kind, (marker, color, legend) in kinds.items():
@@ -211,8 +251,9 @@ def plot(name, labels, points, n, elo, se):
     else:
         ax_elo.text(0.5, 0.5, "some models have no games yet:\nratings skipped", ha="center", va="center")
         ax_elo.set_axis_off()
-    # crosstable heatmap, models ordered by gen (then as listed)
-    order = sorted(range(k), key=lambda i: (gen_of(labels[i]) is None, gen_of(labels[i]) or 0, i))
+    # crosstable heatmap, models in the bar order, or by gen (then as listed)
+    if not bars:
+        order = sorted(range(k), key=lambda i: (gens[i] is None, gens[i] or 0, i))
     score = np.full((k, k), np.nan)
     for a, i in enumerate(order):
         for b, j in enumerate(order):
@@ -275,7 +316,7 @@ def main():
                 print(f"  {a[0]} vs {b[0]}: {s:.3f}   ({time.time() - start:.0f}s)", flush=True)
     points, n, elo, se = report(games, labels)
     if args.plot:
-        plot(args.name, labels, points, n, elo, se)
+        plot(args.name, labels, points, n, elo, se, args.agent)
 
 
 if __name__ == "__main__":

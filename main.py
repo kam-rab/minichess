@@ -10,7 +10,7 @@ from Agents.AIs.leela import Agent as leela
 
 if __name__=="__main__":
     # train(leela, resume_training=True, num_cycles=10501)
-    for gen in range(9500, 10501, 250):
+    for gen in range(12500, 12501, 250):
         save_avg(leela, gen, 16)
     
 

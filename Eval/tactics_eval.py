@@ -23,6 +23,10 @@ Usage (from the repo root):
     python -m Eval.tactics_eval --models avg16_9250 gen_10000 greedy
     python -m Eval.tactics_eval --models avg16_8000 avg16_9250 --sims 0 256 800 3000 --name avgs
     python -m Eval.tactics_eval --models avg16_9250 --report        # print from the CSV, search nothing
+    python -m Eval.tactics_eval --plot final --models random greedy unregularized:release l2:release gen_1000 avg16_12500
+        # plot only: bars per model (in the order given) from every results file, saved to Eval/tactics/plots/final.png
+With --plot nothing is searched: each model's rows come from any Eval/tactics/*.csv, and training gens (gen_N) also from
+the training run's Eval/training/<agent>/<agent>_tactics.csv.
 Model specs are the same as Eval/round_robin.py (gen_N or N, avgK_N, release, a .npz path, greedy, random, agent:name).
 """
 
@@ -40,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
-from Eval.round_robin import resolve
+from Eval.round_robin import resolve, long_name, NO_WEIGHTS
 
 POSITIONS_DIR = Path(__file__).resolve().parent / "eval_positions"
 RESULTS_DIR = Path(__file__).resolve().parent / "tactics"
@@ -233,6 +237,106 @@ def report(rows, columns, tests):
           "avoid tests need anything but the blunder)")
 
 
+def resolve_label(spec, agent):
+    """resolve() when the weights exist, else just the label it would give (plotting needs no weights)."""
+    try:
+        return resolve(spec, agent)
+    except FileNotFoundError:
+        a, _, name = spec.rpartition(":")
+        name = f"gen_{name}" if name.isdigit() else name
+        return (name if (a or agent) == agent else f"{a}:{name}"), None, None
+
+
+TRAINING_DIR = Path(__file__).resolve().parent / "training"
+PLOT_SIMS = [0, 256, 800]
+SIMS_COLORS = {0: "#9dc8f7", 256: "#519ced", 800: "#1b64be"}     # one hue, light -> dark with search size
+BASELINE_COLOR = "#9e9e9e"
+
+
+def gather_rows(labels, agent):
+    """Rows for these model labels from every Eval/tactics/*.csv, plus gen_N from the agent's training tactics CSV."""
+    rows, seen = [], set()
+    for path in sorted(RESULTS_DIR.glob("*.csv")):
+        for r in load_rows(path):
+            key = (r["model"], r["sims"], r["file"], r["name"])
+            if r["model"] in labels and key not in seen:
+                seen.add(key)
+                rows.append(r)
+    for r in load_rows(TRAINING_DIR / agent / f"{agent}_tactics.csv"):
+        label = f"gen_{r['cycle']}"
+        key = (label, r["sims"], r["file"], r["name"])
+        if label in labels and key not in seen:
+            seen.add(key)
+            rows.append({**r, "model": label})
+    return rows
+
+
+def plot(name, labels, rows, tests, agent):
+    """Save Eval/tactics/plots/<name>.png: solve rate per model (+- 1 SE), overall and per type, bars per search size."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    current = {(t["file"], t["name"]) for t in tests}
+    by = defaultdict(list)
+    for r in rows:
+        if (r["file"], r["name"]) in current:
+            by[(r["model"], int(r["sims"]))].append(r)
+    missing = [l for l in labels if not any(by[(l, s)] for s in PLOT_SIMS)]
+    if missing:
+        print("no tactics results for:", ", ".join(missing), "(run them first, without --plot)")
+    labels = [l for l in labels if l not in missing]
+    names = [long_name(l, agent) for l in labels]
+    types = [t for t in TYPE_ORDER if t != "hand" and any(r["type"] == t for r in rows)]
+    n_types = {t: sum(1 for x in tests if x["type"] == t) for t in types}
+
+    fig = plt.figure(figsize=(max(12, 1.25 * len(labels) + 3), 12))
+    grid = fig.add_gridspec(3, 2, height_ratios=[1.25, 1, 1])
+    panels = [("all", None, fig.add_subplot(grid[0, :]))] + \
+             [(t, t, fig.add_subplot(grid[1 + i // 2, i % 2])) for i, t in enumerate(types)]
+    x = np.arange(len(labels))
+    width = 0.8 / len(PLOT_SIMS)
+    for title, t, ax in panels:
+        for i, label in enumerate(labels):
+            if label in NO_WEIGHTS:                    # own move, no search: one wide grey bar
+                bars = [(0, 0.8, BASELINE_COLOR)]
+            else:
+                bars = [(-0.4 + width * (j + 0.5), width, SIMS_COLORS[s]) for j, s in enumerate(PLOT_SIMS)]
+            for (dx, w, color), s in zip(bars, PLOT_SIMS):
+                sel = [r for r in by[(label, s)] if t is None or r["type"] == t]
+                sc = _score(sel)
+                if sc is None:
+                    continue
+                ax.bar(x[i] + dx, sc[0], w * 0.92, color=color, yerr=sc[1], capsize=2,
+                       error_kw={"lw": 0.8, "ecolor": "#444444"})
+                if t is None:
+                    ax.annotate(f"{sc[0]:.2f}", (x[i] + dx, sc[0] + sc[1]), textcoords="offset points", xytext=(0, 2),
+                                ha="center", fontsize=6.5)
+        ax.set_xticks(x)
+        ax.set_xticklabels(names, rotation=35, ha="right", fontsize=8 if t is None else 7)
+        ax.set_ylim(0, 1.08)
+        ax.grid(axis="y", alpha=0.3)
+        ax.set_ylabel("solve rate")
+        ax.set_title(f"All {len(tests)} positions" if t is None else f"{TYPE_NAMES.get(t, t)} ({n_types[t]} positions)",
+                     fontsize=11 if t is None else 10)
+    ax0 = panels[0][2]
+    for s in PLOT_SIMS:
+        ax0.bar([0], [0], color=SIMS_COLORS[s], label="policy only (0 sims)" if s == 0 else f"{s} sims")
+    ax0.bar([0], [0], color=BASELINE_COLOR, label="no network: its own move")
+    ax0.legend(fontsize=8, loc="upper left", ncol=4)
+    fig.suptitle(f"Tactics: {name}  (solve rate +- 1 SE)", fontsize=13)
+    fig.text(0.5, 0.005, "Positions were picked where avg16_9250's policy missed the move, so policy-only rates are biased "
+             "low for models near gen 9250. Find tests need the answer; avoid tests need any move but the blunder.",
+             ha="center", fontsize=8, color="#555555")
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    out = RESULTS_DIR / "plots" / f"{name}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150)
+    print("saved", out)
+
+
+TYPE_NAMES = {"only": "Only move", "deep": "Deep tactic", "missed": "Missed win", "avoid": "Avoid the blunder"}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Tactics eval on reviewed tactic positions.")
     parser.add_argument("--models", nargs="+", required=True, help="model specs, as in Eval/round_robin.py")
@@ -242,9 +346,15 @@ def main():
     parser.add_argument("--name", default="tactics", help="results in Eval/tactics/<name>.csv")
     parser.add_argument("--workers", type=int, default=WORKERS)
     parser.add_argument("--report", action="store_true", help="only print from the CSV, search nothing")
+    parser.add_argument("--plot", metavar="NAME", default=None,
+                        help="plot only: bars for --models (in that order) from all results files -> Eval/tactics/plots/NAME.png")
     args = parser.parse_args()
 
     tests = load_tests(args.books or default_books())
+    if args.plot:
+        labels = [l for l, _, _ in (resolve_label(s, args.agent) for s in args.models)]
+        plot(args.plot, labels, gather_rows(set(labels), args.agent), tests, args.agent)
+        return
     models = [resolve(s, args.agent) for s in args.models]
     csv_path = RESULTS_DIR / f"{args.name}.csv"
     rows = load_rows(csv_path)

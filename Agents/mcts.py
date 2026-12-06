@@ -7,7 +7,7 @@ NOISE_ALPHA = 1        # controls shape of dirilecht noise added in training
 NOISE_EPSILON = 0.25     # controls weight of noise 
 
 T_START, T_MIN, T_HALFLIFE = 1.0, 0.15, 40     # temperature halves every T_HALFLIFE plies, down to T_MIN
-VISIT_CUTOFF = 0.05     # lower bound on visit rate for sample-able moves
+VISIT_CUTOFF = 0.004     # lower bound on visit rate for sample-able moves
 
 EXPLORATION_CONSTANT = 1.5
 

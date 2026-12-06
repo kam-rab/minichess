@@ -263,7 +263,8 @@ def play_matchup(pool, model_cls, model_path, opp_cls, opp_path, positions, indi
     for i in indices:
         pos = positions[i]
         for model_white in (True, False):
-            tasks.append((len(tasks), model_cls, str(model_path), opp_cls, None if opp_path is None else str(opp_path),
+            tasks.append((len(tasks), model_cls, None if model_path is None else str(model_path),
+                          opp_cls, None if opp_path is None else str(opp_path),
                           pos["moves"], model_white))
     rows = [None] * len(tasks)
     for task_id, result, plies in pool.imap_unordered(_play, tasks):
