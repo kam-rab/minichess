@@ -57,8 +57,24 @@ BOOK_OFF = "Off"          # Book selector: start from the normal position instea
 EVAL_MAX_SIMS = 20000     # the eval search stops here (or when the position changes)
 
 # simulations per move (total tree visits) for MCTS agents playing in the UI, set per side with its Sims selector
-MOVE_SIMS_OPTIONS = [100, 250, 500, 1000, 2000, 3000, 5000, 8000, 12000, 20000]
-MOVE_SIMS_DEFAULT = 3000
+MOVE_SIMS_OPTIONS = [64, 256, 500, 800, 2000, 4000, 8000, 12000, 20000]
+MOVE_SIMS_DEFAULT = 8000
+
+# players strongest first, by the final round robin's Elo (Eval/tournaments/plots/final.png); others go after them
+PLAYER_ORDER = ["leela", "l2", "greedy_material", "unregularized", "rand"]
+# difficulty labels, from the round robin (players) and the search-scaling match (leela's sims, Eval/tournaments/plots/sims.png)
+PLAYER_TIERS = {"l2": "Novice", "greedy_material": "Novice", "unregularized": "Novice"}
+PLAYER_SHORT = {"greedy_material": "greedy"}      # shorter names shown in the player selectors
+LEELA_TIERS = [(64, "Beginner"), (800, "Intermediate"), (4000, "Advanced"), (12000, "Expert"), (20000, "Best")]   # (up to sims, tier)
+
+
+def _player_label(name):
+    short = PLAYER_SHORT.get(name, name)
+    return f"{short} \u00b7 {PLAYER_TIERS[name]}" if name in PLAYER_TIERS else short
+
+
+def _leela_tier(sims):
+    return next((tier for limit, tier in LEELA_TIERS if sims <= limit), LEELA_TIERS[-1][1])
 
 # panel layout: selector rows from the top; a side's Sims row sits under it when that side is an MCTS agent
 ROWS_TOP = 84
@@ -92,6 +108,8 @@ class App:
         self.opening = None               # index of the selected book opening, or None
         self.view = BoardView((BOARD_X, MARGIN), SQUARE)
         self.agent_factories, self.agent_errors = discover_agents()
+        rank = {name: i for i, name in enumerate(PLAYER_ORDER)}
+        self.agent_factories = dict(sorted(self.agent_factories.items(), key=lambda kv: rank.get(kv[0], len(rank))))
         self.agents = [None, None]  # agent instance per color, or None for a human
         self.results = queue.Queue()  # (token, move, error) from agent threads
         self.token = 0  # increments whenever pending agent results become stale
@@ -440,6 +458,12 @@ class App:
     def set_move_sims(self, color, value):
         self.move_sims[color] = int(value.replace(",", ""))
 
+    def _sims_label(self, color, value):
+        """A Sims option as shown: with its difficulty tier while that side is leela."""
+        if type(self.agents[color]).__module__.rsplit(".", 1)[-1] == "leela":
+            return f"{value} \u00b7 {_leela_tier(int(value.replace(',', '')))}"
+        return value
+
     # ---------------------------------------------------------------- panel
 
     def _build_panel(self):
@@ -451,7 +475,7 @@ class App:
         # (selectors get their y positions from _layout, which runs every frame)
         self.selectors = [
             Selector((x + 62, 0, w - 62, 34), options,
-                     lambda name, color=color: self.set_player(color, name))
+                     lambda name, color=color: self.set_player(color, name), display=_player_label)
             for color in (0, 1)
         ]
         # evaluators: agents that can analyze a position (MCTS agents)
@@ -462,7 +486,8 @@ class App:
         self.sims_selectors = [
             Selector((x + 62, 0, w - 62, 30), sims_options,
                      lambda value, color=color: self.set_move_sims(color, value),
-                     index=MOVE_SIMS_OPTIONS.index(MOVE_SIMS_DEFAULT))
+                     index=MOVE_SIMS_OPTIONS.index(MOVE_SIMS_DEFAULT),
+                     display=lambda value, color=color: self._sims_label(color, value))
             for color in (0, 1)
         ]
         # book file (Off by default), then, while a book is on, a position in it on a smaller row under it (like Sims)
@@ -581,7 +606,7 @@ class App:
             font = self.small if sims_row else self.font
             label = font.render(name, True, TEXT_DIM if sims_row else TEXT)
             self.screen.blit(label, label.get_rect(midleft=(x + (14 if sims_row else 0), selector.rect.centery)))
-            selector.draw(self.screen, font, mouse)
+            selector.draw(self.screen, font, mouse, self.small)
         for button in self.buttons:
             button.draw(self.screen, self.font, mouse)
 

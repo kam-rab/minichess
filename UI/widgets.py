@@ -45,9 +45,10 @@ class Selector:
 
     ARROW_W = 30
 
-    def __init__(self, rect, options, on_change, index=0):
+    def __init__(self, rect, options, on_change, index=0, display=None):
         self.rect = pygame.Rect(rect)
         self.options = list(options)
+        self.display = display  # optional function: option -> text shown (the option itself otherwise)
         self.index = index
         self.on_change = on_change  # called with the newly selected option
         self.left = pygame.Rect(self.rect.x, self.rect.y, self.ARROW_W, self.rect.h)
@@ -60,7 +61,7 @@ class Selector:
     def set_value(self, value):
         self.index = self.options.index(value)
 
-    def draw(self, surf, font, mouse_pos):
+    def draw(self, surf, font, mouse_pos, small_font=None):
         pygame.draw.rect(surf, BUTTON, self.rect, border_radius=6)
         many = len(self.options) > 1
         for arrow, glyph in ((self.left, "<"), (self.right, ">")):
@@ -68,7 +69,10 @@ class Selector:
                 pygame.draw.rect(surf, BUTTON_HOVER, arrow, border_radius=6)
             text = font.render(glyph, True, TEXT if many else TEXT_DIM)
             surf.blit(text, text.get_rect(center=arrow.center))
-        label = font.render(self.value, True, TEXT)
+        text = self.display(self.value) if self.display else self.value
+        if small_font is not None and font.size(text)[0] > self.rect.w - 2 * self.ARROW_W:
+            font = small_font                   # long label: smaller font so it stays between the arrows
+        label = font.render(text, True, TEXT)
         surf.blit(label, label.get_rect(center=self.rect.center))
 
     def handle_click(self, pos):
