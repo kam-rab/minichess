@@ -3,7 +3,7 @@ This repo tells the story of how I built a homemade AlphaZero style neural netwo
 
 I started like any naïve coder, reading how AlphaZero changed the game in the chess world, and immediately thinking I could reproduce their results. It had been done before, so it can't be that hard, right? So, with limited compute, I decided I would become the world's greatest 5x5 minichess player (a game which is solved to be a draw, with perfect play). 
 
-If you'd like to see the results, just run `python -m UI` to play against my agents! Or comb through the plots in `Eval/` to see how the models performed against each other, and how strong each really is.
+If you'd like to see the results, just run `python -m UI` to play against my agents! Or comb through the plots in `Eval/` to see how the models performed against each other, and how strong each really is. Be warned, Leela is *really* good, especially on high sims.
 
 If you'd like to hear [my story](LEARNING_CURVE.md), you'll learn countless hurdles I encountered in trying to train a model from scratch (only using Numpy!) and each little improvement I implemented to help solve another problem. It was mindbogglingly captivating––at least to a math nerd like myself––how important each tweak was for the agent's results, and along the way I learned so much that I never would have anticipated from the start. 
 
