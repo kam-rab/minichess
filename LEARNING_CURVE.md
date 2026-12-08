@@ -22,7 +22,10 @@ The game can end in one of 4 ways:
 
 When playing a series of games, players' scores are accordingly calculated by:  
 
-$$\text{Score} = 1*(\text{\# wins}) + 0.5*(\text{\# draws})$$
+
+```math
+\text{Score} = 1*(\text{win \%}) + 0.5*(\text{draw \%})
+```
 
 For fairness, they play each start position from both sides (since all agents are deterministic, each start position is played only twice––once from each side).
 
@@ -105,7 +108,7 @@ self.t += 1
 ```
 Then, for a learning rate $\text{lr}$ the weight update is calculated as
 
-$$ \bold{w} = \bold{w} - \text{lr} * \frac{{(1 - 0.9^t)}^{–1}\bold{m}}{\sqrt{(1 - 0.999^t)^{–1}\bold{v}}} $$
+$$ \mathbf{w} = \mathbf{w} - \text{lr} * \frac{{(1 - 0.9^t)}^{-1}\mathbf{m}}{\sqrt{(1 - 0.999^t)^{-1}\mathbf{v}}} $$
 
 This helped the losses stabilize significantly, but then I noticed another issue: they spiked again each time I loaded the model to continue training. For this, I next implemented a save function for the Adam weights. This way, the training could pick up right from where it left off last time, without seeing that spike in loss as the Adam weights settled to their optimal values again each time I resumed training. 
 
@@ -115,7 +118,7 @@ This helped the losses stabilize significantly, but then I noticed another issue
 
 The MCTS function was the component on which I made the most iterative improvement throughout the course of the project. It started as simple MCTS with move selection following Alpha-Zero's formula:
 
-$$ \argmax_a \biggl( Q(s,a) + c_eP(s,a)\frac{\sqrt{\sum_b{N(s, b)}}}{1 + N(s, a)} \biggr) $$
+$$ \arg\max_a \biggl( Q(s,a) + c_eP(s,a)\frac{\sqrt{\sum_b{N(s, b)}}}{1 + N(s, a)} \biggr) $$
 
 where 
 - $Q(s, a)$ is the average value of all simulations run through $a$ thus far (exploitation)
@@ -136,8 +139,8 @@ The next improvement I added was the effect of the moves-left head for Leela. It
 
 $$
 \begin{cases}
-\argmax_a \biggl( Q(s,a) + c_eP(s,a)\frac{\sqrt{\sum_b{N(s, b)}}}{1 + N(s, a)} + c_M * \operatorname{clip}\bigl(M(s) - M(s, a), ~~(-c_c, c_c)\bigr)  \biggr) & \text{if } Q(s) ≥ c_T \\
-\argmax_a \biggl( Q(s,a) + c_eP(s,a)\frac{\sqrt{\sum_b{N(s, b)}}}{1 + N(s, a)} \biggr) & \text{otherwise}
+\arg\max_a \biggl( Q(s,a) + c_eP(s,a)\frac{\sqrt{\sum_b{N(s, b)}}}{1 + N(s, a)} + c_M * \mathrm{clip}\bigl(M(s) - M(s, a), ~~(-c_c, c_c)\bigr)  \biggr) & \text{if } Q(s) ≥ c_T \\
+\arg\max_a \biggl( Q(s,a) + c_eP(s,a)\frac{\sqrt{\sum_b{N(s, b)}}}{1 + N(s, a)} \biggr) & \text{otherwise}
 \end{cases}
 $$
 
@@ -151,7 +154,7 @@ where $M(s, a)$ is the predicted moves left after action $a$, $M(s)$ is the pred
 The third improvement I added was temperature-sampling moves from visit counts. Alpha-Zero sampled moves by visit count for the first few moves of the game but stopped by the middlegame. I found that my models still had some blind spots in the middlegame even after much training, so I decided to use temperature to give less visited moves a probability of being chosen in the middlegame and even endgame, like KataGo. Thus, at move $k$, the probability of choosing move $i$ with visit count $v_i$ is givin by:
 
 $$ p_i = \begin{cases}
-\Bigl(\frac{v_i}{v_\text{max}} \Bigr)^ {\bigl( \operatorname{max}\bigl[ T_\text{min}, ~~T_0 *(\frac{1}{2})^{k/T_\text{half}} \bigr] \bigr) ^{-1}}  & \text{if } ~~ v_i > V_\text{cutoff} * v_\text{max} \\
+\Bigl(\frac{v_i}{v_\text{max}} \Bigr)^ {\bigl( \max\bigl[ T_\text{min}, ~~T_0 *(\frac{1}{2})^{k/T_\text{half}} \bigr] \bigr) ^{-1}}  & \text{if } ~~ v_i > V_\text{cutoff} * v_\text{max} \\
 \\
 0 & \text{otherwise}
 \end{cases}
@@ -166,7 +169,7 @@ Temperature-based visit-sampling is only enabled during training in self play. I
 
 ## Proof-based Checkmate Propagation
 
-The final and most complex MCTS improvement I added was checkmate proofs. CITE ORIGINAL SOURCE. I found that during training, the models sometimes had challenges seeing clear quick checkmates, so I added checkmate propagation in an effort to help them find forced checkmates when available. The proving algorithm works in two steps:
+The final and most complex MCTS improvement I added was checkmate proofs. I found that during training, the models sometimes had challenges seeing clear quick checkmates, so I added checkmate propagation in an effort to help them find forced checkmates when available. The proving algorithm works in two steps:
 - If MCTS encounters a checkmated state during expansion, set that node's mate flag to -1.
 - Then, when backing up the tree after expansion:
     - If a node is a proven checkmate loss (-1), set its parent's mate flag to 1.
@@ -201,11 +204,11 @@ Before I could start trianing any model-based agent, I needed a way to store sel
 
 ## Unregularized
 
-Finally I was ready to train my first model-based agent: `unregularized`. I trained it using 100 sims for MCTS, a buffer capacity of 40k positions, 50 games played before training, and 200 training steps at each training cycle, with a learning rate of 1e-3 (no Adam). I had losses printed in terminal so I could see if they were dropping, and only saved periodic evaluations against `greedy` from random 2-move openings (LINK HERE to `Eval/training/unregularized/plots/unregularized_vs_greedy`). I watched the training loss drop somewhat, but the logs show the model was not particularly effective: it consistently scored less than 0.5 against greedy, and seemed to plateau after about 300 cycles (generations). I needed to step up my game. 
+Finally I was ready to train my first model-based agent: `unregularized`. I trained it using 100 sims for MCTS, a buffer capacity of 40k positions, 50 games played before training, and 200 training steps at each training cycle, with a learning rate of 1e-3 (no Adam). I had losses printed in terminal so I could see if they were dropping, and only saved periodic evaluations against `greedy` from random 2-move openings ([`unregularized` vs `greedy`](Eval/training/unregularized/plots/unregularized_vs_greedy.png)). I watched the training loss drop somewhat, but the logs show the model was not particularly effective: it consistently scored less than 0.5 against greedy, and seemed to plateau after about 300 cycles (generations). I needed to step up my game. 
 
 ## L2
 
-I knew AlphaZero used l2 regularization, so I was confident it would help. So I gave up on `unregularized` and started training a new model with the same architecture and learning rate, but including `l2` regularization as well. It performed slightly better, nearly tying against `greedy` after 1000 cycles (generations), and plateauing for another 1000 cycles up to generation 2000. (LINK TO `Eval/training/l2/plots`). Playing against it on the UI, though, I was quite unsatisfied and knew it could do a lot better. I played it on the UI and saw some issues myself: it could find winning positions but would shuffle around for a while, with no clear direction toward checkmate. Therefore, I tried to help out its endgame knowledge by inflating the number of endgame positions that it trained on (using material counts to determine what was an endgame and sampling more of them from the buffer).
+I knew AlphaZero used l2 regularization, so I was confident it would help. So I gave up on `unregularized` and started training a new model with the same architecture and learning rate, but including `l2` regularization as well. It performed slightly better, nearly tying against `greedy` after 1000 cycles (generations), and plateauing for another 1000 cycles up to generation 2000. ([`l2` vs `greedy`](Eval/training/l2/plots/l2_vs_greedy.png), [`l2` loss](Eval/training/l2/plots/l2_loss.png)). Playing against it on the UI, though, I was quite unsatisfied and knew it could do a lot better. I played it on the UI and saw some issues myself: it could find winning positions but would shuffle around for a while, with no clear direction toward checkmate. Therefore, I tried to help out its endgame knowledge by inflating the number of endgame positions that it trained on (using material counts to determine what was an endgame and sampling more of them from the buffer).
 
 ## Leela
 
@@ -217,15 +220,17 @@ Many aspects of this project were difficult, but none moreso than creating objec
 
 Evaluating against `greedy` was helpful because it `greedy` never changes. However, the positions over which the models and greedy played were changing during each evaluation, which introduced even more noise into the already-noisy game set. I started with random 2-move openings for variety, but most of these moves are pretty bad, and choosing 4 random moves in total also leads to fairly unrealistic positions. I was looking for a way to stabilize the positions on which they were playing, but I didn't trust the models' opinions yet and I couldn't tell myself exactly what was good or not. So, after training leela to generation 1000 (my best performing model at the time), I had it run MCTS simulations on hundreds of random openings and kept 50 that it thought were relatively balanced. I knew that these positions might favor Leela, because I sorted them based on the model's opinion, but at least they wouldn't change between each evaluation cycle so I could measure objective progress. 
 
-I had also been seeing this issue that the MCTS agents could have trouble figure out how to convert completely winning positions, so I started tracking material counts in self play games and outcomes of the games. (LINK TO GAMES_MATERIAL GRAPHS). There were games where one side would be up +30 points of material (> 3 queens) and still draw by threefold repetition. I had ideas about adding checkmate propagation and updating the self play data they trained on, and I wanted to ensure I would be able to see if these ideas were effective, so I added material plots. 
+I had also been seeing this issue that the MCTS agents could have trouble figure out how to convert completely winning positions, so I started tracking material counts in self play games and outcomes of the games. ([`leela` material plot](Eval/training/leela/plots/leela_games_material.png), [`l2` material plot](Eval/training/l2/plots/l2_games_material.png)). There were games where one side would be up +30 points of material (> 3 queens) and still draw by threefold repetition. I had ideas about adding checkmate propagation and updating the self play data they trained on, and I wanted to ensure I would be able to see if these ideas were effective, so I added material plots. 
 
 From here on out, I spent all my compute training Leela as I knew more trianing data was needed for continued improvement and I didn't have the time to train every model equally. 
 
 # Phase 6: Optimizing Leela
 
-Those improvements helped, but I had not even considered the biggest problem I had been facing until about generation 3000: the learning rate was too high. I kept training the model but it was focusing too much on what it just saw, and forgetting the past. It's evident on Leela's loss graph (LINK TO THE GRAPH) that this change affected its training, but even more impactful was my update at generation 4000: implementing Adam (and dropping the learning rate to 1e-3 accordingly). Especially the value loss went from being relatively constant from generations 0-3000 and seeing a dip after 3000, and then showing clear steady decreases from generations 4000-5000. This was a direct consequence of dropping the learning rate and adding Adam. In hindsight, I probably should have considered the learning rate sooner before all the other udpates I added 😂.
+Those improvements helped, but I had not even considered the biggest problem I had been facing until about generation 3000: the learning rate was too high. I kept training the model but it was focusing too much on what it just saw, and forgetting the past. It's evident on Leela's loss graph (below) that this change affected its training, but even more impactful was my update at generation 4000: implementing Adam (and dropping the learning rate to 1e-3 accordingly). Especially the value loss went from being relatively constant from generations 0-3000 and seeing a dip after 3000, and then showing clear steady decreases from generations 4000-5000. This was a direct consequence of dropping the learning rate and adding Adam. In hindsight, I probably should have considered the learning rate sooner before all the other udpates I added 😂.
 
-With my volatile gradients all the sudden turned to smooth descent, and I started seeing the agent get significantly better. At this point I realized I again needed to upgrade my evaluation game, so I added another fixed opponent (leela gen 1000, because it was the one who rated the initial positions). Then, I reworked the openings book on the new model's evaluations: this time, I didn't restrict it to only balanced openings, but I wanted more of a set of openings resembling a gaussian mixture. I kept openings categorized by value, with many more balanced but some signficantly favoring white and others black. I realized that as I kept training, the model's opinions change, and having more of a mix makes the set of openings less prone to bias. Also, being more confident in the model's strength at this point, I was fairly sure its evaluations were along the right direction for the opening positions, even if they weren't perfect. This time, I could trust that its estimation would be relatively accurate for most of the positions, which gave me stability and relief. Knowing now about how much it changed its mind on the opening positions, I also started plotting `judge` (LINK TO PLOTS), which showed how the model's opinion changed on these positions as it trained. 
+![Leela training loss](Eval/training/leela/plots/leela_loss.png)
+
+With my volatile gradients all the sudden turned to smooth descent, and I started seeing the agent get significantly better. At this point I realized I again needed to upgrade my evaluation game, so I added another fixed opponent (leela gen 1000, because it was the one who rated the initial positions). Then, I reworked the openings book on the new model's evaluations: this time, I didn't restrict it to only balanced openings, but I wanted more of a set of openings resembling a gaussian mixture. I kept openings categorized by value, with many more balanced but some signficantly favoring white and others black. I realized that as I kept training, the model's opinions change, and having more of a mix makes the set of openings less prone to bias. Also, being more confident in the model's strength at this point, I was fairly sure its evaluations were along the right direction for the opening positions, even if they weren't perfect. This time, I could trust that its estimation would be relatively accurate for most of the positions, which gave me stability and relief. Knowing now about how much it changed its mind on the opening positions, I also started plotting [`judge`](Eval/training/leela/plots/leela_judge_gen_1000.png), which showed how the model's opinion changed on these positions as it trained. 
 
 After training to generation 5000, `leela` was strong enough that it could beat me. Putting my faith in it, I had Claude add an evaluation bar to the UI so I could watch what it thought of positions as it played. Once I saw this, though, I realized it still wasn't where I wanted it to be: watching it play games against other models, I could see positions where there was one winning move and one that led to a draw, and seeing the difference between the two (as a human) was quite difficult, but at 20,000 simulations leela's MCTS could identify which one was winning. At 256 simulations, however, it would miss the optimal move. Essentially, I was seeing its blind spots.
 
@@ -235,7 +240,9 @@ I tested it the generations from 5000-8000 on the same tactical position I had s
 
 Thinking that seeing more moves with better targets might help, I increased temperature halflife to 40 plies (up from 20 plies) so that it might sample more tactical middlegame moves, and trained it to generation 10,500. Playing against the UI, I happend to find another example of a tactic where it missed the best move at low sim count. Testing these two tactics on the previous generations, after not seeing Leela consistently recognize the tactic, I decided I needed to ramp up my evaluation game once more.
 
-I used Claude to look through the saved buffer of recent Leela games and run four versions of Leela's MCTS on the saved positions: just the value head, 256 sim MCTS, 800 sim MCTS, and 20000 sim MCTS. I was looking for tactical positions: ones in which the model initially missed the tactic and the <1000 sim MCTS search missed it, but the 20000 sim search found a clear best move. After reviewing some manually, Claude reviewed each individually and filtered them into 4 types (LINK TACTICS PLOT). Then, I backfilled the older leela generations on this tactics set to see if it was improving on its tactical vision. The tactics, and opening positions, can also be seen on the UI under "Book" so anyone can see the model's performance visually. Again this dataset suffers from the issue that it is derived directly from positions that Leela itself cannot find, so it is naturally going to perform worse on them. I expected that just via regression to the mean, it would get better on this dataset as I kept training.
+I used Claude to look through the saved buffer of recent Leela games and run four versions of Leela's MCTS on the saved positions: just the value head, 256 sim MCTS, 800 sim MCTS, and 20000 sim MCTS. I was looking for tactical positions: ones in which the model initially missed the tactic and the <1000 sim MCTS search missed it, but the 20000 sim search found a clear best move. After reviewing some manually, Claude reviewed each individually and filtered them into 4 types (the final models' results on them are below). Then, I backfilled the older leela generations on this tactics set to see if it was improving on its tactical vision. The tactics, and opening positions, can also be seen on the UI under "Book" so anyone can see the model's performance visually. Again this dataset suffers from the issue that it is derived directly from positions that Leela itself cannot find, so it is naturally going to perform worse on them. I expected that just via regression to the mean, it would get better on this dataset as I kept training.
+
+![Tactics results for the final models](Eval/tactics/plots/final.png)
 
 With the idea that higher sim searches would provide better $q$ targets, $z$ outcomes, and $pi$ probabilities, I  increased the self play MCTS sim count to 800 and trained it another 1000 generations. Seeing no improvement on the tactics eval suite and fairly equal performance when playing against the previous versions of itself, I trained 1000 more generations after dropping $V_min$ to 0.004 in the MCTS search. It seemed possible that some of these moves it couldn't even sample due to the blunder cutoff in the temperature sampling mechanism, so dropping $V_min$ so low essentially only prevents sampling unvisited moves. In fairness, it was already performing over 75% on the tactics eval suite at 256 sims. After another 1000 generations I saw very slight improvement on the tactics evaluation suite, which concludes the training story and takes us to the present.
 
@@ -243,13 +250,17 @@ With the idea that higher sim searches would provide better $q$ targets, $z$ out
 
 ## Model Versions
 
-The old problem of evaluating these models has not gone away. However, having final versions of several models now, with a relative idea of the strength of each, I had them perform a big round-robin style tournament against each other where every pair plays on the set of openings. The results are in `Eval/tournament/plots/final.png` (LINK). An ELO system rates the models relative to each other (though the scale is partly misleading due to the random agent). In the end, Leela averaged at generation 12500 was the best model, only slightly better than Leela averaged at generation 8000. Leela generation 8000 (nonaveraged) is a little behind, followed by the other versions of Leela in order. `L2` did slightly better than `greedy`, and `unregularized` actually underperformed relative to `greedy`. 
+The old problem of evaluating these models has not gone away. However, having final versions of several models now, with a relative idea of the strength of each, I had them perform a big round-robin style tournament against each other where every pair plays on the set of openings. The results are below ([`Eval/tournaments/plots/final.png`](Eval/tournaments/plots/final.png)). An ELO system rates the models relative to each other (though the scale is partly misleading due to the random agent). In the end, Leela averaged at generation 12500 was the best model, only slightly better than Leela averaged at generation 8000. Leela generation 8000 (nonaveraged) is a little behind, followed by the other versions of Leela in order. `L2` did slightly better than `greedy`, and `unregularized` actually underperformed relative to `greedy`. 
+
+![Final round robin](Eval/tournaments/plots/final.png)
 
 The bottom rows are the most telling: the later versions of Leela, especially 8,000 and 12,500, dominated against the earlier model versions (`unregularized`, `greedy`, `l2`, early Leelas). It's certainly a sign of strength that they were able to score so highly against the weaker opponents. Playing Leela (12,500 avg) myself on the UI makes it clear to me that it definitely knows what it is doing it unbelievably strong. Without the eval bar on showing me the best lines, I get destroyed by Leela every time.
 
 ## Sim Count
 
-AlphaZero trained on 800 sims in self-play, but the evaluation model runs millions of sims per move. I don't have the compute budget for that, so I ran the round robin tournament at 256 sims. Since Leela 12500 averaged was the best model, I then ran an evaluation against itself at different sim depths (`Eval/tournaments/plots/sims.png`). The models ran 150 games––75 per side on the same set of openings, and the extra sim depth evidently provides a clear edge. The model at 20,000 simulations per MCTS move search dominates the 256 move search, scoring 0.77 against it. Since it played against the 256-sim version, I added the 20,000 sims agent (the best one) to the final round robin evaluation as well to compare its ELO at higher depth with the other versions of the agents.
+AlphaZero trained on 800 sims in self-play, but the evaluation model runs millions of sims per move. I don't have the compute budget for that, so I ran the round robin tournament at 256 sims. Since Leela 12500 averaged was the best model, I then ran an evaluation against itself at different sim depths ([`Eval/tournaments/plots/sims.png`](Eval/tournaments/plots/sims.png), below). The models ran 150 games––75 per side on the same set of openings, and the extra sim depth evidently provides a clear edge. The model at 20,000 simulations per MCTS move search dominates the 256 move search, scoring 0.77 against it. Since it played against the 256-sim version, I added the 20,000 sims agent (the best one) to the final round robin evaluation as well to compare its ELO at higher depth with the other versions of the agents.
+
+![Search scaling](Eval/tournaments/plots/sims.png)
 
 In the future, I would like to test these models at higher sim depths, to see if there is a ceiling to their performance. My hypothesis is that eventually they should reach a perfoamnce ceiling where their score levels out around 0.5 against previous versions of the model with half the sims, but I'd like to find out at what depth it actually reaches that point. It seems, based on the graph currently at least, that it is likely above 20,000 sims.
 

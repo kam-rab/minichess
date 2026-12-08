@@ -5,7 +5,7 @@ I started like any naïve coder, reading how AlphaZero changed the game in the c
 
 If you'd like to see the results, just run `python -m UI` to play against my agents! Or comb through the plots in `Eval/` to see how the models performed against each other, and how strong each really is.
 
-If you'd like to hear my story (LINK HERE TO LEARNING_CURVE), you'll learn countless hurdles I encountered in trying to train a model from scratch (only using Numpy!) and each little improvement I implemented to help solve another problem. It was mindbogglingly captivating––at least to a math nerd like myself––how important each tweak was for the agent's results, and along the way I learned so much that I never would have anticipated from the start. 
+If you'd like to hear [my story](LEARNING_CURVE.md), you'll learn countless hurdles I encountered in trying to train a model from scratch (only using Numpy!) and each little improvement I implemented to help solve another problem. It was mindbogglingly captivating––at least to a math nerd like myself––how important each tweak was for the agent's results, and along the way I learned so much that I never would have anticipated from the start. 
 
 Every line of code in this repository that provides functionality to the agents, was ***handwritten*** by myself. I started with the dense layer class defined from completing my Machine Learning class homework; then from scratch I wrote the game engine, the other model layers and gradients, the graph model structure, the MCTS function, the greedy agent with $\alpha \beta$-pruning, and everything else that runs on the backend. I'm not a visuals person, though, so I used Claude to build the front-end code, including the UI and the eval plots.
 
