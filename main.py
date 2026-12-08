@@ -29,6 +29,9 @@ python -m Eval.plot_results --agent AGENT_NAME --material --watch --last 100
 
 To see performance on tactics, run:
 python -m Eval.plot_results  --agent AGENT_NAME --tactics --watch --since 8000
+
+To plot results by sim count, run:
+python -m Eval.sims_match --players [avg16_12500@64 avg16_12500@256 avg16_12500@1000 avg16_12500@4000 avg16_12500@20000] --name sims --report --plot
 """
 
 

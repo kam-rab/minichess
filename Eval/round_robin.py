@@ -54,7 +54,12 @@ NO_WEIGHTS = {"greedy": "Agents.greedy_material", "random": "Agents.rand"}
 
 
 def resolve(spec, default_agent):
-    """'[agent:]name' -> (label, agent class, weights path or None)."""
+    """'[agent:]name[@sims]' -> (label, agent class, weights path or None). '@sims' only names games played by
+    Eval/sims_match.py at that search size; the round robin itself plays every agent at its default sims."""
+    if "@" in spec:
+        model, _, sims = spec.rpartition("@")
+        label, cls, path = resolve(model, default_agent)
+        return f"{label}@{sims}", cls, path
     if spec in NO_WEIGHTS:
         return spec, importlib.import_module(NO_WEIGHTS[spec]).Agent, None
     agent, _, name = spec.rpartition(":")
@@ -136,8 +141,21 @@ def ratings(points, n):
 LABEL_RE = re.compile(r"(?:(?P<agent>\w+):)?(?:avg(?P<k>\d+)|(?P<gen>gen))_(?P<n>\d+)")
 
 
+def _sims_tag(label):
+    """'avg16_12500@20000' -> ('avg16_12500', '@20k'); labels without @ -> (label, '')."""
+    if "@" not in label:
+        return label, ""
+    base, _, sims = label.rpartition("@")
+    n = int(sims)
+    return base, "@" + (f"{n // 1000}k" if n >= 1000 and n % 1000 == 0 else str(n))
+
+
 def short(label):
-    """Short name for tables: avg16_10500 -> a10500, avg8_9000 -> a8_9000, gen_8000 -> g8000, l2:gen_500 -> l2:g500."""
+    """Short name for tables: avg16_10500 -> a10500, avg8_9000 -> a8_9000, gen_8000 -> g8000, l2:gen_500 -> l2:g500,
+    avg16_12500@20000 -> a12500@20k."""
+    label, tag = _sims_tag(label)
+    if tag:
+        return short(label) + tag
     m = LABEL_RE.fullmatch(label)
     if not m:
         return label[:-len(":release")] if label.endswith(":release") else label    # l2:release -> l2
@@ -152,7 +170,13 @@ def gen_of(label):
 
 
 def long_name(label, agent):
-    """Name for mixed-agent plots: gen_8000 -> leela_8000, avg16_8000 -> leela_8000_avg (avg8 -> _avg8), l2:release -> l2."""
+    """Name for mixed-agent plots: gen_8000 -> leela_8000, avg16_8000 -> leela_8000_avg (avg8 -> _avg8), l2:release -> l2,
+    avg16_12500@20000 -> leela_12500_avg (20k sims)."""
+    if "@" in label:
+        base, _, sims = label.rpartition("@")
+        n = int(sims)
+        return f"{long_name(base, agent)} ({n // 1000 if n % 1000 == 0 else n / 1000:g}k sims)" if n >= 1000 \
+            else f"{long_name(base, agent)} ({n} sims)"
     m = LABEL_RE.fullmatch(label)
     if not m:
         return short(label)
@@ -197,8 +221,11 @@ def plot(name, labels, points, n, elo, se, agent="leela"):
         names = [long_name(l, agent) for l in labels]           # say which agent each gen belongs to
         # one bar per model, weakest to strongest, coloured by kind
         kinds = {"baseline": ("#9e9e9e", "baseline (no network)"), "other": ("#f47230", "other agents"),
-                 "gen": ("#00b894", "leela checkpoint"), "avg": ("#257de0", "leela averaged")}
+                 "gen": ("#00b894", "leela checkpoint"), "avg": ("#257de0", "leela averaged"),
+                 "search": ("#257de0", "leela averaged, more search (hatched)")}
         def kind(i):
+            if "@" in labels[i]:
+                return "search"
             if labels[i] in NO_WEIGHTS:
                 return "baseline"
             if ":" in labels[i] or gens[i] is None:
@@ -206,8 +233,12 @@ def plot(name, labels, points, n, elo, se, agent="leela"):
             return "avg" if labels[i].startswith("avg") else "gen"
         order = sorted(range(k), key=lambda i: elo[i])
         x = np.arange(k)
-        ax_elo.bar(x, [elo[i] for i in order], width=0.7, color=[kinds[kind(i)][0] for i in order],
-                   yerr=[se[i] for i in order], capsize=3, error_kw={"lw": 1, "ecolor": "#444444"})
+        patches = ax_elo.bar(x, [elo[i] for i in order], width=0.7, color=[kinds[kind(i)][0] for i in order],
+                             yerr=[se[i] for i in order], capsize=3, error_kw={"lw": 1, "ecolor": "#444444"})
+        for patch, i in zip(patches, order):
+            if kind(i) == "search":                    # same network, searching more: hatched
+                patch.set_hatch("///")
+                patch.set_edgecolor("white")
         for xi, i in zip(x, order):
             tip = elo[i] + se[i] if elo[i] >= 0 else elo[i] - se[i]      # label past the error bar
             ax_elo.annotate(f"{elo[i]:+.0f}", (xi, tip), textcoords="offset points", fontsize=7, ha="center",
@@ -216,7 +247,8 @@ def plot(name, labels, points, n, elo, se, agent="leela"):
         ax_elo.set_xticklabels([names[i] for i in order], rotation=45, ha="right", fontsize=8)
         for kd in kinds:
             if any(kind(i) == kd for i in range(k)):
-                ax_elo.bar([0], [0], color=kinds[kd][0], label=kinds[kd][1])     # legend entry only
+                ax_elo.bar([0], [0], color=kinds[kd][0], label=kinds[kd][1], hatch="///" if kd == "search" else None,
+                           edgecolor="white" if kd == "search" else None)     # legend entry only
         ax_elo.axhline(0, color="black", lw=0.6, alpha=0.4)
         ax_elo.set_ylabel(f"Elo (vs {names[0]})")
         ax_elo.set_title("Ratings (Bradley-Terry, +- 1 SE)")
@@ -297,6 +329,8 @@ def main():
     csv_path = RESULTS_DIR / f"{args.name}.csv"
     games = load_games(csv_path)
 
+    if not args.report and any("@" in m for m in args.models):
+        parser.error("models with @sims are played by Eval/sims_match.py; use --report here")
     if not args.report:
         from multiprocessing import Pool
         default_cls = importlib.import_module(f"Agents.AIs.{args.agent}").Agent

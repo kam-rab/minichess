@@ -17,6 +17,19 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## Playing
+
+Run from the repo root:
+
+```bash
+python -m UI
+```
+
+Click a piece to see its legal moves, then click a destination square. Each side's player can be changed at any
+time in the side panel. Keys: `N` new game, `U`/Backspace undo, `F` flip board, Space pause/resume agents,
+Esc deselect.
+
+
 ## Repo Structure
 
 ```
@@ -59,6 +72,7 @@ minichess
 |  |-tactics_eval.py       # tactics test suite: solve rate by model, search size, type and mate depth
 |  |-plot_results.py       # plots of training evals, loss and self-play games
 |  |-opening_book.py       # opening positions for eval games
+|  |-sims_match.py         # evaluate the same model at different sim depths
 |  |-tourney.py            # parallel eval games between two agents
 |  |-openings.json         # old opening book
 |  |-eval_positions/       # position sets: eval positions (leela_gen_1000), hand-picked tests, reviewed tactics
@@ -79,15 +93,3 @@ minichess
 |-Makefile                 # push / pull / submit / status / log / cancel for training on Quest
 |-requirements.txt
 ```
-
-## Playing
-
-Run from the repo root:
-
-```bash
-python -m UI
-```
-
-Click a piece to see its legal moves, then click a destination square. Each side's player can be changed at any
-time in the side panel. Keys: `N` new game, `U`/Backspace undo, `F` flip board, Space pause/resume agents,
-Esc deselect.
