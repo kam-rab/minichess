@@ -14,9 +14,10 @@ if __name__=="__main__":
         save_avg(leela, gen, 16)
     
 
+
 """
 To watch evals in real time, run:
-python -m Eval.plot_results --agent leela --suite --watch OPTIONAL: --buckets 3 --smooth 2 --since 500
+python -m Eval.plot_results --agent AGENT_NAME --suite --watch;  OPTIONAL ARGS: --buckets --smooth --since
 
 To watch loss in real time, run:
 python -m Eval.plot_results --agent AGENT_NAME --loss --watch 
@@ -25,7 +26,7 @@ To watch game log stats in real time, run:
 python -m Eval.plot_results --agent AGENT_NAME --games --watch
 
 To watch conversion scatters in real time, run:
-python -m Eval.plot_results --agent AGENT_NAME --material --watch --last 100 
+python -m Eval.plot_results --agent AGENT_NAME --material --watch --last 100
 
 To see performance on tactics, run:
 python -m Eval.plot_results  --agent AGENT_NAME --tactics --watch --since 8000
