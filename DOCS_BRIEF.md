@@ -8,7 +8,7 @@ I built a homemade AlphaZero-style neural network to play 5×5 (Gardner) miniche
 
 The rules of minichess are similar to normal chess movement rules, except on a 5x5 board where each side gets 5 pawns and 1 of every other piece. Pawns cannot move forward two spaces, pawns always promote to a Queen, and there is no castling. The game ends by checkmate, stalemate, threefold repetition, or the 80-move draw rule.
 
-My project was limited by the compute budget available, so while my proposal included training a separate model with dropout, and another model with Torch, I decided to forego these versions because I didn't have the compute or training time. I also added features to the MCTS search that I hadn't anticipated in the proposal, to help the models learn to convert wins and shuffle less. The project otherwise follows exactly my proposal.
+My project was limited by the compute budget available, so while my initial proposal included training a separate model with dropout, and another model with Torch, I decided to forego these versions for now because I didn't have the compute or training time. I also added features to the MCTS search that I hadn't anticipated in the proposal, to help the models learn to convert wins and shuffle less.
 
 ### 2. Background
 
