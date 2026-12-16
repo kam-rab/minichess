@@ -25,6 +25,8 @@ Run from the repo root:
 python -m UI
 ```
 
+<p align="left"><img src="icon.png" alt="Game UI" width="700"></p>
+
 Click a piece to see its legal moves, then click a destination square. Each side's player can be changed at any
 time in the side panel. Keys: `N` new game, `U`/Backspace undo, `F` flip board, Space pause/resume agents,
 Esc deselect.
